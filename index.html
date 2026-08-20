@@ -50,6 +50,23 @@
       <div id="toast" class="toast" hidden></div>
     </main>
 
+    <!-- Récapitulatif de fin de tri -->
+    <aside id="summary" class="shortcuts" hidden>
+      <h2>Tri terminé</h2>
+      <dl>
+        <dt><b id="sumKept">0</b></dt><dd>gardées, restées dans le dossier</dd>
+        <dt><b id="sumRejected">0</b></dt><dd>écartées, déplacées dans <code>_rejet/</code></dd>
+      </dl>
+      <p class="note" id="sumWhere"></p>
+      <p class="note">
+        Rien n'a été supprimé. Les gardées n'ont pas bougé : le dossier ne
+        contient plus qu'elles, prêtes à passer dans DxO PureRAW. Quand vous
+        êtes sûr, supprimez <code>_rejet/</code> à la main.
+      </p>
+      <button id="sumReveal" class="primary">Ouvrir dans le Finder</button>
+      <button id="sumClose" class="ghost">Fermer</button>
+    </aside>
+
     <!-- Aide -->
     <aside id="shortcuts" class="shortcuts" hidden>
       <h2>Raccourcis</h2>
@@ -67,6 +84,7 @@
         <dt><kbd>F</kbd></dt><dd>Plein écran</dd>
         <dt><kbd>R</kbd></dt><dd>Révéler dans le Finder</dd>
         <dt><kbd>⌘O</kbd></dt><dd>Ouvrir un autre dossier</dd>
+        <dt><kbd>S</kbd></dt><dd>Récapitulatif du tri</dd>
         <dt><kbd>?</kbd></dt><dd>Afficher/masquer cette aide</dd>
       </dl>
       <p class="note">

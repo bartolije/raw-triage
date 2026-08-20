@@ -72,6 +72,7 @@ const shortcuts = el<HTMLElement>("shortcuts");
 const afLayer = el<HTMLElement>("afLayer");
 const folderLabel = el<HTMLElement>("folder");
 const verdictBadge = el<HTMLElement>("verdictBadge");
+const summary = el<HTMLElement>("summary");
 
 // --- État -------------------------------------------------------------------
 
@@ -80,6 +81,12 @@ let current = 0;
 /** Numéro du dossier ouvert, porté par les URL d'images pour que le moteur de
  *  rendu ne resserve pas celles du dossier précédent au même rang. */
 let epoch = 0;
+/** Chemin du dossier ouvert, rappelé dans le récapitulatif. */
+let root = "";
+/** Évite de rouvrir le récapitulatif à chaque retour sur une photo jugée. */
+let summaryShown = false;
+/** Dernier décompte reçu, pour rappeler le bilan sans réinterroger. */
+let lastProgress: Progress = { total: 0, kept: 0, rejected: 0, pending: 0 };
 
 /** Facteur appliqué par-dessus l'ajustement à l'écran. 1 = image ajustée. */
 let zoom = 1;
@@ -129,6 +136,8 @@ async function openFolder(path: string) {
     }
     photos = opened.photos;
     epoch = opened.epoch;
+    root = opened.root;
+    summaryShown = false;
     folderLabel.textContent = opened.folder;
     folderLabel.title = opened.root;
     warm.screen.clear();
@@ -514,13 +523,32 @@ async function undoLast() {
   notify("Verdict annulé");
 }
 
+/** Affiche le bilan du tri : combien, et surtout où les retrouver.
+ *
+ *  Sans lui, rien n'indique que les photos gardées sont restées sur place — au
+ *  point de les chercher ailleurs.
+ */
+function showSummary(progress: Progress) {
+  el<HTMLElement>("sumKept").textContent = String(progress.kept);
+  el<HTMLElement>("sumRejected").textContent = String(progress.rejected);
+  el<HTMLElement>("sumWhere").textContent = `Dossier : ${root}`;
+  summary.hidden = false;
+}
+
 function applyProgress(progress: Progress) {
+  lastProgress = progress;
   keptCount.textContent = String(progress.kept);
   rejectCount.textContent = String(progress.rejected);
   pendingCount.textContent = String(progress.pending);
   const done = progress.total - progress.pending;
   const ratio = progress.total === 0 ? 0 : (done / progress.total) * 100;
   progressBar.style.width = `${ratio}%`;
+
+  // Le bilan s'ouvre de lui-même une fois, quand plus rien n'attend.
+  if (progress.pending === 0 && progress.total > 0 && !summaryShown) {
+    summaryShown = true;
+    showSummary(progress);
+  }
 }
 
 // --- Divers -----------------------------------------------------------------
@@ -536,6 +564,15 @@ function notify(message: string) {
 
 async function reveal() {
   const path = await invoke<string | null>("photo_path", { index: current });
+  if (path) await revealItemInDir(path);
+}
+
+/** Ouvre le Finder sur le dossier, en désignant une photo gardée s'il en reste. */
+async function revealKept() {
+  const kept = photos.findIndex((p) => p.verdict === "keep");
+  const path = await invoke<string | null>("photo_path", {
+    index: kept === -1 ? current : kept,
+  });
   if (path) await revealItemInDir(path);
 }
 
@@ -604,6 +641,12 @@ window.addEventListener("keydown", (event) => {
     case "A":
       toggleAf();
       break;
+    case "s":
+    case "S":
+      // Rappelable à tout moment, pas seulement en fin de dossier.
+      if (summary.hidden) showSummary(lastProgress);
+      else summary.hidden = true;
+      break;
     case "n":
     case "N":
       event.preventDefault();
@@ -625,7 +668,8 @@ window.addEventListener("keydown", (event) => {
       toggleHelp();
       break;
     case "Escape":
-      if (!shortcuts.hidden) shortcuts.hidden = true;
+      if (!summary.hidden) summary.hidden = true;
+      else if (!shortcuts.hidden) shortcuts.hidden = true;
       break;
   }
 });
@@ -649,6 +693,8 @@ window.addEventListener("resize", () => {
 el<HTMLButtonElement>("choose").addEventListener("click", () => void chooseFolder());
 el<HTMLButtonElement>("help").addEventListener("click", toggleHelp);
 el<HTMLButtonElement>("closeHelp").addEventListener("click", toggleHelp);
+el<HTMLButtonElement>("sumClose").addEventListener("click", () => (summary.hidden = true));
+el<HTMLButtonElement>("sumReveal").addEventListener("click", () => void revealKept());
 
 // Un dossier fourni au lancement ouvre le tri sans passer par le sélecteur.
 void invoke<string | null>("initial_folder").then((folder) => {
