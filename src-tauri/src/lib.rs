@@ -7,10 +7,12 @@
 //! reconstruire 24 millions de pixels.
 
 mod afpoint;
+mod blocs;
 mod conteneur;
 #[cfg(test)]
 mod echantillons;
 mod extract;
+mod metadata;
 mod session;
 
 use session::{Session, Verdict};

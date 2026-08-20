@@ -10,7 +10,8 @@
 //! pile sous le collimateur et rester floue de bougé. C'est un point de départ
 //! pour le regard, pas un verdict.
 
-use crate::conteneur::{boites, entete_tiff, Repertoire, Vue};
+use crate::blocs::{corps_du_bloc, Bloc};
+use crate::conteneur::{entete_tiff, Repertoire, Vue};
 
 /// Une zone autofocus, exprimée en fractions de l'image pour rester valable
 /// quelle que soit la taille de l'aperçu affiché.
@@ -28,39 +29,16 @@ pub struct AfPoint {
 
 /// Les zones autofocus actives d'un RAW, ou une liste vide si le fichier n'en
 /// contient pas.
-
 pub fn af_points(data: &[u8]) -> Vec<AfPoint> {
-    let vue = Vue::sur(data);
-    let Some((offset, len)) = trouver_notes_canon(vue) else { return Vec::new() };
-    let Some(notes) = vue.tranche(offset, len) else { return Vec::new() };
+    // Les notes du constructeur forment un répertoire TIFF autonome, comme
+    // les trois autres blocs de métadonnées : le même repérage sert pour tous.
+    let Some(notes) = corps_du_bloc(data, Bloc::Cmt3) else {
+        return Vec::new();
+    };
     lire_af_info(notes).unwrap_or_default()
 }
 
 const TAG_AF_INFO2: u16 = 0x0026;
-
-/// Repère la boîte `CMT3`, qui contient les notes Canon sous forme de fichier
-/// TIFF autonome. Le parcours reste réduit à ce chemin — `moov` puis
-/// l'extension constructeur — parce que c'est le seul endroit où elle vit.
-fn trouver_notes_canon(vue: Vue) -> Option<(usize, usize)> {
-    fn descendre(vue: Vue, debut: usize, fin: usize, profondeur: u32) -> Option<(usize, usize)> {
-        if profondeur > 4 { return None; }
-        for boite in boites(vue, debut, fin) {
-            if boite.genre == *b"CMT3" { return Some((boite.contenu, boite.longueur())); }
-            if boite.genre == *b"moov" {
-                if let Some(trouve) = descendre(vue, boite.contenu, boite.fin, profondeur + 1) {
-                    return Some(trouve);
-                }
-            }
-            if boite.genre == *b"uuid" && boite.contenu + 16 <= fin {
-                if let Some(trouve) = descendre(vue, boite.contenu + 16, boite.fin, profondeur + 1) {
-                    return Some(trouve);
-                }
-            }
-        }
-        None
-    }
-    descendre(vue, 0, vue.len(), 0)
-}
 
 fn lire_af_info(notes: &[u8]) -> Option<Vec<AfPoint>> {
     let vue = Vue::sur(notes);
