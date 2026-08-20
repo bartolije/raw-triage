@@ -31,6 +31,15 @@ const RAW_EXTENSIONS: &[&str] = &[
 /// orphelin.
 const COMPANION_EXTENSIONS: &[&str] = &["xmp", "jpg", "jpeg", "dop", "pp3", "arp", "aae", "thm"];
 
+/// En deçà de cette taille, un fichier ne peut pas être une photo.
+///
+/// Deux nuisibles passent par là. Les volumes exFAT — le format des cartes
+/// mémoire — reçoivent de macOS une souche `._NOM.CR3` de quelques dizaines
+/// d'octets par fichier, qui serait recensée comme une photo à part entière.
+/// Et un fichier encore en cours de copie apparaît tronqué : le trier
+/// reviendrait à juger une image incomplète.
+const TAILLE_MINIMALE: u64 = 64 * 1024;
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Verdict {
@@ -52,6 +61,9 @@ pub struct Photo {
 struct Entry {
     name: String,
     path: PathBuf,
+    /// Taille du fichier, relevée au recensement. Elle distingue deux photos
+    /// de même nom venues de cartes différentes.
+    bytes: u64,
     verdict: Verdict,
 }
 
@@ -76,6 +88,14 @@ pub struct Progress {
 struct Decision {
     name: String,
     verdict: Verdict,
+    /// Taille du fichier jugé.
+    ///
+    /// Les compteurs des boîtiers rebouclent : deux cartes rapportent des
+    /// homonymes. Sans ce repère, le verdict de la première photo serait
+    /// appliqué à la seconde, qui entrerait dans la sélection sans avoir été
+    /// regardée. Absent des journaux écrits avant cette précaution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bytes: Option<u64>,
 }
 
 #[derive(Default)]
@@ -97,15 +117,28 @@ impl Session {
         for item in std::fs::read_dir(root)? {
             let item = item?;
             let path = item.path();
-            if !path.is_file() || !is_raw(&path) {
+            if !is_raw(&path) {
                 continue;
             }
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
+            // Un nom commençant par un point désigne un fichier de service, à
+            // commencer par les souches que macOS sème sur les volumes exFAT.
+            if name.starts_with('.') {
+                continue;
+            }
+            // Une seule interrogation du système pour le type et la taille.
+            let Ok(infos) = item.metadata() else {
+                continue;
+            };
+            if !infos.is_file() || infos.len() < TAILLE_MINIMALE {
+                continue;
+            }
             entries.push(Entry {
                 name: name.to_owned(),
                 path: path.clone(),
+                bytes: infos.len(),
                 verdict: Verdict::Pending,
             });
         }
@@ -134,37 +167,61 @@ impl Session {
         // Les lignes se rejouent dans l'ordre : pour une même photo, la
         // dernière décision est celle qui vaut. Une ligne tronquée par un arrêt
         // brutal est ignorée sans invalider les précédentes.
-        let mut latest: HashMap<String, Verdict> = HashMap::new();
+        let mut latest: HashMap<String, Decision> = HashMap::new();
         for line in raw.lines().filter(|l| !l.trim().is_empty()) {
             if let Ok(decision) = serde_json::from_str::<Decision>(line) {
-                latest.insert(decision.name, decision.verdict);
+                latest.insert(decision.name.clone(), decision);
             }
         }
 
         for entry in &mut self.entries {
-            if let Some(&verdict) = latest.get(&entry.name) {
-                // Un « rejet » mémorisé désigne un fichier déjà déplacé, donc
-                // absent de ce dossier : seul « gardé » a du sens ici.
-                if verdict == Verdict::Keep {
-                    entry.verdict = Verdict::Keep;
-                }
+            let Some(decision) = latest.get(&entry.name) else {
+                continue;
+            };
+            // Un « rejet » mémorisé désigne un fichier déjà déplacé, donc
+            // absent de ce dossier : seul « gardé » a du sens ici.
+            if decision.verdict != Verdict::Keep {
+                continue;
             }
+            // Une taille qui ne concorde pas trahit un homonyme venu d'une
+            // autre carte : la photo doit être jugée, pas héritée d'un verdict
+            // qui ne la concerne pas.
+            if decision.bytes.is_some_and(|bytes| bytes != entry.bytes) {
+                continue;
+            }
+            entry.verdict = Verdict::Keep;
         }
-        self.compact_journal();
+        self.compact_journal(&latest);
     }
 
-    /// Réécrit le journal réduit aux verdicts en vigueur.
-    fn compact_journal(&self) {
+    /// Réécrit le journal condensé : un verdict par photo.
+    ///
+    /// Les lignes portant un nom absent du recensement sont reconduites telles
+    /// quelles. Les écarter reviendrait à effacer le travail fait sur une photo
+    /// que ce recensement-ci n'a pas su lire — disque qui bafouille, copie en
+    /// cours — alors qu'elle réapparaîtra à la prochaine ouverture.
+    fn compact_journal(&self, connues: &HashMap<String, Decision>) {
         let mut lines = String::new();
-        for entry in self.entries.iter().filter(|e| e.verdict != Verdict::Pending) {
-            if let Ok(line) = serde_json::to_string(&Decision {
-                name: entry.name.clone(),
-                verdict: entry.verdict,
-            }) {
+        let mut ajouter = |decision: &Decision| {
+            if let Ok(line) = serde_json::to_string(decision) {
                 lines.push_str(&line);
                 lines.push('\n');
             }
+        };
+
+        for entry in self.entries.iter().filter(|e| e.verdict != Verdict::Pending) {
+            ajouter(&Decision {
+                name: entry.name.clone(),
+                verdict: entry.verdict,
+                bytes: Some(entry.bytes),
+            });
         }
+        for (nom, decision) in connues {
+            if !self.entries.iter().any(|e| &e.name == nom) {
+                ajouter(decision);
+            }
+        }
+
         let _ = std::fs::write(self.root.join(JOURNAL_FILE), lines);
     }
 
@@ -172,11 +229,12 @@ impl Session {
     ///
     /// Un échec d'écriture ne doit pas interrompre le tri : seule la reprise de
     /// session en souffrirait.
-    fn record(&self, name: &str, verdict: Verdict) {
+    fn record(&self, name: &str, verdict: Verdict, bytes: u64) {
         use std::io::Write;
         let Ok(line) = serde_json::to_string(&Decision {
             name: name.to_owned(),
             verdict,
+            bytes: Some(bytes),
         }) else {
             return;
         };
@@ -257,12 +315,13 @@ impl Session {
 
         self.entries[index].verdict = verdict;
         let name = self.entries[index].name.clone();
+        let bytes = self.entries[index].bytes;
         self.history.push(Applied {
             index,
             previous,
             moves,
         });
-        self.record(&name, verdict);
+        self.record(&name, verdict, bytes);
         Ok(())
     }
 
@@ -291,10 +350,10 @@ impl Session {
             if let Some((_, origin)) = last.moves.first() {
                 entry.path = origin.clone();
             }
-            touched = Some(entry.name.clone());
+            touched = Some((entry.name.clone(), entry.bytes));
         }
-        if let Some(name) = touched {
-            self.record(&name, last.previous);
+        if let Some((name, bytes)) = touched {
+            self.record(&name, last.previous, bytes);
         }
         Some((last.index, last.previous))
     }
@@ -428,10 +487,16 @@ mod tests {
             Sandbox(path)
         }
 
-        /// Crée un fichier au contenu quelconque : le tri ne lit pas les pixels.
+        /// Crée un fichier assez gros pour être pris pour une photo : le tri
+        /// ne lit pas les pixels, mais il écarte ce qui est trop petit.
         fn touch(&self, name: &str) -> PathBuf {
+            self.remplir(name, TAILLE_MINIMALE as usize + 1)
+        }
+
+        /// Crée un fichier d'une taille voulue, pour éprouver les filtres.
+        fn remplir(&self, name: &str, taille: usize) -> PathBuf {
             let path = self.0.join(name);
-            std::fs::write(&path, b"contenu").expect("ecriture");
+            std::fs::write(&path, vec![b'x'; taille]).expect("ecriture");
             path
         }
     }
@@ -453,6 +518,72 @@ mod tests {
         let session = Session::open(&box_.0).expect("ouverture");
         let names: Vec<_> = session.photos().into_iter().map(|p| p.name).collect();
         assert_eq!(names, vec!["A.CR3", "B.cr2"]);
+    }
+
+    #[test]
+    fn les_fichiers_de_service_ne_sont_pas_recenses() {
+        let box_ = Sandbox::new();
+        box_.touch("VRAIE.CR3");
+        // Souche semée par macOS sur les volumes exFAT, donc sur toute carte.
+        box_.remplir("._VRAIE.CR3", 18);
+        box_.remplir(".cachee.CR3", 1);
+        box_.remplir("VIDE.CR3", 0);
+        // Fichier encore en cours de copie depuis la carte.
+        box_.remplir("PARTIELLE.CR3", 4096);
+
+        let session = Session::open(&box_.0).expect("ouverture");
+        let names: Vec<_> = session.photos().into_iter().map(|p| p.name).collect();
+        assert_eq!(names, vec!["VRAIE.CR3"], "une seule vraie photo à trier");
+    }
+
+    #[test]
+    fn un_homonyme_dune_autre_carte_nherite_pas_du_verdict() {
+        let box_ = Sandbox::new();
+        box_.touch("IMG_0001.CR3");
+
+        let mut session = Session::open(&box_.0).expect("ouverture");
+        session.decide(0, Verdict::Keep).expect("garder");
+        drop(session);
+
+        // Le compteur du boîtier a rebouclé : une autre carte rapporte un
+        // fichier de même nom, que personne n'a encore regardé.
+        std::fs::remove_file(box_.0.join("IMG_0001.CR3")).expect("retrait");
+        box_.remplir("IMG_0001.CR3", TAILLE_MINIMALE as usize + 12345);
+
+        let reopened = Session::open(&box_.0).expect("réouverture");
+        assert_eq!(
+            reopened.photos()[0].verdict,
+            Verdict::Pending,
+            "un homonyme doit être jugé, pas hériter"
+        );
+    }
+
+    #[test]
+    fn le_journal_garde_les_verdicts_des_photos_absentes() {
+        let box_ = Sandbox::new();
+        box_.touch("A.CR3");
+        box_.touch("B.CR3");
+
+        let mut session = Session::open(&box_.0).expect("ouverture");
+        session.decide(0, Verdict::Keep).expect("garder A");
+        session.decide(1, Verdict::Keep).expect("garder B");
+        drop(session);
+
+        // B devient illisible le temps d'un recensement : disque qui bafouille,
+        // fichier verrouillé par un import. Son verdict ne doit pas s'évaporer.
+        let ecarte = box_.0.join("B.CR3");
+        let contenu = std::fs::read(&ecarte).expect("lecture");
+        std::fs::remove_file(&ecarte).expect("retrait");
+        drop(Session::open(&box_.0).expect("réouverture sans B"));
+        std::fs::write(&ecarte, contenu).expect("retour de B");
+
+        let revenu = Session::open(&box_.0).expect("réouverture avec B");
+        let verdicts: Vec<_> = revenu.photos().into_iter().map(|p| p.verdict).collect();
+        assert_eq!(
+            verdicts,
+            vec![Verdict::Keep, Verdict::Keep],
+            "le verdict de B devait survivre à son absence"
+        );
     }
 
     #[test]

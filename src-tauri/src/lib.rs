@@ -28,6 +28,17 @@ struct AppState {
     epoch: AtomicU64,
 }
 
+/// Prend le verrou de la session, y compris après un incident.
+///
+/// Un panic survenu sous ce verrou l'empoisonnerait, et chaque tentative
+/// suivante paniquerait à son tour : plus une image servie, plus un verdict
+/// enregistré, sans le moindre message. L'état protégé n'est qu'une liste de
+/// champs affectés un par un, jamais un invariant reconstruit en plusieurs
+/// temps : le reprendre après incident est sans danger.
+fn verrouiller(session: &Mutex<Session>) -> std::sync::MutexGuard<'_, Session> {
+    session.lock().unwrap_or_else(|empoisonne| empoisonne.into_inner())
+}
+
 #[derive(serde::Serialize)]
 struct Opened {
     root: String,
@@ -55,14 +66,14 @@ fn open_folder(state: State<'_, AppState>, path: String) -> Result<Opened, Strin
         photos: opened.photos(),
         progress: opened.progress(),
     };
-    *state.session.lock().unwrap() = opened;
+    *verrouiller(&state.session) = opened;
     Ok(response)
 }
 
 /// Enregistre un verdict. `keep` laisse la photo en place, un rejet la déplace.
 #[tauri::command]
 fn decide(state: State<'_, AppState>, index: usize, keep: bool) -> Result<session::Progress, String> {
-    let mut session = state.session.lock().unwrap();
+    let mut session = verrouiller(&state.session);
     let verdict = if keep { Verdict::Keep } else { Verdict::Reject };
     session
         .decide(index, verdict)
@@ -85,7 +96,7 @@ struct Undone {
 /// d'un seul geste.
 #[tauri::command]
 fn undo(state: State<'_, AppState>) -> Undone {
-    let mut session = state.session.lock().unwrap();
+    let mut session = verrouiller(&state.session);
     let undone = session.undo();
     Undone {
         index: undone.map(|(index, _)| index),
@@ -97,7 +108,7 @@ fn undo(state: State<'_, AppState>) -> Undone {
 /// Chemin complet d'une photo, pour la révéler dans le Finder.
 #[tauri::command]
 fn photo_path(state: State<'_, AppState>, index: usize) -> Option<String> {
-    let session = state.session.lock().unwrap();
+    let session = verrouiller(&state.session);
     session.path_at(index).map(|p| p.display().to_string())
 }
 
@@ -122,7 +133,7 @@ fn with_mapped<T>(path: &std::path::Path, read: impl FnOnce(&[u8]) -> T) -> Opti
 #[tauri::command]
 fn af_points(state: State<'_, AppState>, index: usize) -> Vec<afpoint::AfPoint> {
     let path = {
-        let session = state.session.lock().unwrap();
+        let session = verrouiller(&state.session);
         match session.path_at(index) {
             Some(path) => path.to_owned(),
             None => return Vec::new(),
@@ -207,7 +218,7 @@ fn serve(app: &tauri::AppHandle, uri_path: &str) -> Response<Vec<u8>> {
     // fichier, elle, ne doit pas bloquer les verdicts.
     let path = {
         let state = app.state::<AppState>();
-        let session = state.session.lock().unwrap();
+        let session = verrouiller(&state.session);
         match session.path_at(index) {
             Some(path) => path.to_owned(),
             None => return error(StatusCode::NOT_FOUND, "photo inconnue"),

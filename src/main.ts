@@ -118,6 +118,9 @@ const warm = {
 };
 const WARM_LIMITS = { screen: 24, full: 5 } as const;
 
+/** En deçà, l'image servie comme pleine résolution n'en est pas une. */
+const LARGEUR_PLEINE_MINIMALE = 1600;
+
 type Level = "screen" | "full";
 
 // --- Ouverture d'un dossier -------------------------------------------------
@@ -196,6 +199,13 @@ function show(index: number) {
       qualityLabel.hidden = true;
       natural = { w: full.naturalWidth, h: full.naturalHeight };
       naturalFrom = current;
+      // Un fichier incomplet — copie interrompue, carte retirée trop tôt — ne
+      // livre parfois que sa vignette. Elle s'affiche sans rien signaler, et on
+      // jugerait la netteté d'un téléobjectif sur quelques milliers de pixels.
+      if (natural.w < LARGEUR_PLEINE_MINIMALE) {
+        qualityLabel.hidden = false;
+        qualityLabel.textContent = "fichier incomplet";
+      }
       layoutAf();
       applyTransform();
     })
@@ -406,7 +416,9 @@ function toggleAf() {
  */
 function togglePixelPerfect() {
   if (zoom > 1.01) return fitToScreen();
-  zoom = pixelPerfectZoom();
+  // Sur une image dégradée, le rapport au pixel écran passe sous 1 : sans cette
+  // borne, la touche réduirait la photo à une vignette au lieu de l'agrandir.
+  zoom = Math.max(1, pixelPerfectZoom());
   const offset = afOffset();
   pan = offset ? { x: -zoom * offset.x, y: -zoom * offset.y } : { x: 0, y: 0 };
   applyTransform();
