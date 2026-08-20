@@ -79,6 +79,19 @@ button:hover { background: rgba(255, 255, 255, 0.12); }
 /* En zoom, laisser voir les vrais pixels plutôt qu'un lissage trompeur. */
 .canvas.pixelated .layer { image-rendering: pixelated; }
 
+/* Le collimateur autofocus. Son liseré est aminci en JS à mesure qu'on zoome,
+   pour rester un repère sans masquer les détails qu'on vient inspecter. */
+.afLayer { pointer-events: none; }
+.afBox {
+  position: absolute;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  border-radius: 2px;
+}
+.afBox.locked {
+  border-color: var(--keep);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+
 /* --- Barres --- */
 .bar {
   position: absolute;

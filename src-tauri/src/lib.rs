@@ -6,6 +6,7 @@
 //! natif. Afficher une photo revient donc à lire quelques mégaoctets, pas à
 //! reconstruire 24 millions de pixels.
 
+mod afpoint;
 mod extract;
 mod session;
 
@@ -88,6 +89,36 @@ fn photo_path(state: State<'_, AppState>, index: usize) -> Option<String> {
     session.path_at(index).map(|p| p.display().to_string())
 }
 
+/// Projette une photo en mémoire et lui applique `read`.
+///
+/// La projection ne charge que les pages consultées, ce qui évite de lire des
+/// dizaines de mégaoctets pour n'en exploiter que quelques-uns.
+///
+/// Sûreté : une modification du fichier par un autre programme pendant la
+/// lecture invaliderait la projection. Le tri opère sur des fichiers que
+/// l'utilisateur vient de copier et que lui seul manipule.
+fn with_mapped<T>(path: &std::path::Path, read: impl FnOnce(&[u8]) -> T) -> Option<T> {
+    let file = std::fs::File::open(path).ok()?;
+    let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
+    Some(read(&map))
+}
+
+/// Zones autofocus relevées par le boîtier sur cette photo.
+///
+/// Renvoie une liste vide quand le fichier n'en contient pas : l'interface se
+/// contente alors de ne rien afficher.
+#[tauri::command]
+fn af_points(state: State<'_, AppState>, index: usize) -> Vec<afpoint::AfPoint> {
+    let path = {
+        let session = state.session.lock().unwrap();
+        match session.path_at(index) {
+            Some(path) => path.to_owned(),
+            None => return Vec::new(),
+        }
+    };
+    with_mapped(&path, |data| afpoint::af_points(data)).unwrap_or_default()
+}
+
 /// Dossier indiqué au lancement, s'il y en a un.
 ///
 /// Permet d'ouvrir un tri sans passer par le sélecteur : glisser un dossier sur
@@ -166,26 +197,20 @@ fn serve(app: &tauri::AppHandle, uri_path: &str) -> Response<Vec<u8>> {
         }
     };
 
-    let Ok(file) = std::fs::File::open(&path) else {
-        return error(StatusCode::NOT_FOUND, "fichier introuvable");
-    };
-    // Projeter le fichier en mémoire ne lit que les pages réellement
-    // consultées : l'en-tête, puis les quelques mégaoctets de l'aperçu — au
-    // lieu des dizaines de mégaoctets du RAW entier.
-    //
-    // Sûreté : une modification du fichier par un autre programme pendant la
-    // lecture invaliderait la projection. Le tri opère sur des fichiers que
-    // l'utilisateur vient de copier et que lui seul manipule.
-    let Ok(map) = (unsafe { memmap2::Mmap::map(&file) }) else {
-        return error(StatusCode::INTERNAL_SERVER_ERROR, "lecture impossible");
-    };
+    // L'aperçu est copié pendant que le fichier est projeté : la réponse doit
+    // posséder ses octets.
+    let found = with_mapped(&path, |data| {
+        let previews = extract::previews(data);
+        level
+            .pick(&previews)
+            .and_then(|chosen| chosen.slice(data).map(|bytes| (chosen, bytes.to_vec())))
+    });
 
-    let previews = extract::previews(&map);
-    let Some(chosen) = level.pick(&previews) else {
-        return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "aucun aperçu dans ce RAW");
+    let Some(picked) = found else {
+        return error(StatusCode::NOT_FOUND, "fichier illisible");
     };
-    let Some(bytes) = chosen.slice(&map) else {
-        return error(StatusCode::INTERNAL_SERVER_ERROR, "aperçu tronqué");
+    let Some((chosen, bytes)) = picked else {
+        return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "aucun aperçu dans ce RAW");
     };
 
     Response::builder()
@@ -196,7 +221,7 @@ fn serve(app: &tauri::AppHandle, uri_path: &str) -> Response<Vec<u8>> {
         .header("Cache-Control", "private, max-age=600")
         .header("X-Preview-Width", chosen.width.to_string())
         .header("X-Preview-Height", chosen.height.to_string())
-        .body(bytes.to_vec())
+        .body(bytes)
         .unwrap()
 }
 
@@ -212,7 +237,8 @@ pub fn run() {
             undo,
             restore_all,
             photo_path,
-            initial_folder
+            initial_folder,
+            af_points
         ])
         .register_asynchronous_uri_scheme_protocol("raw", |ctx, request, responder| {
             let app = ctx.app_handle().clone();

@@ -33,6 +33,15 @@ interface Opened {
   progress: Progress;
 }
 
+/** Une zone autofocus, en fractions de l'image. */
+interface AfPoint {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  in_focus: boolean;
+}
+
 interface Undone {
   index: number | null;
   progress: Progress;
@@ -59,6 +68,7 @@ const progressBar = el<HTMLElement>("progressBar");
 const flash = el<HTMLElement>("flash");
 const toast = el<HTMLElement>("toast");
 const shortcuts = el<HTMLElement>("shortcuts");
+const afLayer = el<HTMLElement>("afLayer");
 
 // --- État -------------------------------------------------------------------
 
@@ -73,6 +83,10 @@ let natural = { w: 0, h: 0 };
 /** Distingue les chargements successifs : une image lente ne doit pas
  *  s'afficher après qu'on a déjà changé de photo. */
 let generation = 0;
+
+/** Zones autofocus de la photo courante. */
+let afPoints: AfPoint[] = [];
+let showAf = true;
 
 /** Images retenues en vie pour que le WebView garde leur version décodée. */
 const warm = new Map<string, HTMLImageElement>();
@@ -136,13 +150,74 @@ function show(index: number) {
       fullLayer.classList.add("ready");
       qualityLabel.hidden = true;
       natural = { w: full.naturalWidth, h: full.naturalHeight };
+      layoutAf();
       applyTransform();
     })
     .catch(() => {
       if (mine === generation) qualityLabel.textContent = "aperçu seul";
     });
 
+  // Le collimateur arrive séparément : il ne doit pas retarder l'affichage.
+  afPoints = [];
+  afLayer.replaceChildren();
+  void invoke<AfPoint[]>("af_points", { index: current }).then((points) => {
+    if (mine !== generation) return;
+    afPoints = points;
+    layoutAf();
+    // En zoom, se recaler sur le sujet de cette photo : sur une rafale au long
+    // télé il se déplace dans le cadre, et un cadrage figé le perdrait.
+    if (zoom > 1.01) centerOnAf();
+  });
+
   preloadAround(current);
+}
+
+/** Place les cadres du collimateur sur l'image affichée. */
+function layoutAf() {
+  afLayer.replaceChildren();
+  if (!showAf || !natural.w || afPoints.length === 0) return;
+
+  const fit = fitScale();
+  const shownW = natural.w * fit;
+  const shownH = natural.h * fit;
+  const midX = canvas.clientWidth / 2;
+  const midY = canvas.clientHeight / 2;
+
+  for (const point of afPoints) {
+    const width = point.width * shownW;
+    const height = point.height * shownH;
+    const box = document.createElement("div");
+    box.className = point.in_focus ? "afBox locked" : "afBox";
+    box.style.left = `${midX + (point.x - 0.5) * shownW - width / 2}px`;
+    box.style.top = `${midY + (point.y - 0.5) * shownH - height / 2}px`;
+    box.style.width = `${width}px`;
+    box.style.height = `${height}px`;
+    afLayer.append(box);
+  }
+}
+
+/** Zone à privilégier : celle qui a accroché, sinon la première. */
+function targetAf(): AfPoint | undefined {
+  return afPoints.find((p) => p.in_focus) ?? afPoints[0];
+}
+
+/** Écart entre le collimateur et le centre de l'image, en pixels non zoomés. */
+function afOffset() {
+  const target = targetAf();
+  if (!target || !natural.w) return undefined;
+  const fit = fitScale();
+  return {
+    x: (target.x - 0.5) * natural.w * fit,
+    y: (target.y - 0.5) * natural.h * fit,
+  };
+}
+
+/** Amène le collimateur au centre de la fenêtre, au zoom courant. */
+function centerOnAf() {
+  const offset = afOffset();
+  if (!offset) return;
+  pan = { x: -zoom * offset.x, y: -zoom * offset.y };
+  applyTransform();
 }
 
 /**
@@ -194,6 +269,11 @@ function applyTransform() {
   const transform = `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`;
   screenLayer.style.transform = transform;
   fullLayer.style.transform = transform;
+  afLayer.style.transform = transform;
+  // Compenser l'échelle pour que le liseré garde son épaisseur apparente.
+  for (const box of afLayer.children) {
+    (box as HTMLElement).style.borderWidth = `${1.5 / zoom}px`;
+  }
 
   const showing = zoom > 1.01;
   canvas.classList.toggle("pixelated", zoom >= pixelPerfectZoom() * 0.99);
@@ -238,10 +318,26 @@ function fitToScreen() {
   applyTransform();
 }
 
-/** Bascule entre l'image ajustée et les vrais pixels. */
+function toggleAf() {
+  showAf = !showAf;
+  layoutAf();
+  applyTransform();
+  notify(showAf ? "Collimateur affiché" : "Collimateur masqué");
+}
+
+/**
+ * Bascule entre l'image ajustée et les vrais pixels.
+ *
+ * À l'agrandissement, on se place d'emblée sur le collimateur : c'est là que se
+ * juge la netteté, et au long télé le sujet est trop petit pour qu'on aille le
+ * chercher à la main.
+ */
 function togglePixelPerfect() {
-  if (zoom > 1.01) fitToScreen();
-  else setZoom(pixelPerfectZoom());
+  if (zoom > 1.01) return fitToScreen();
+  zoom = pixelPerfectZoom();
+  const offset = afOffset();
+  pan = offset ? { x: -zoom * offset.x, y: -zoom * offset.y } : { x: 0, y: 0 };
+  applyTransform();
 }
 
 canvas.addEventListener(
@@ -421,6 +517,10 @@ window.addEventListener("keydown", (event) => {
     case "0":
       fitToScreen();
       break;
+    case "a":
+    case "A":
+      toggleAf();
+      break;
     case "u":
     case "U":
       void undoLast();
@@ -453,7 +553,10 @@ window.addEventListener("pointermove", wake);
 window.addEventListener("keydown", wake);
 wake();
 
-window.addEventListener("resize", applyTransform);
+window.addEventListener("resize", () => {
+  layoutAf();
+  applyTransform();
+});
 
 el<HTMLButtonElement>("choose").addEventListener("click", () => void chooseFolder());
 el<HTMLButtonElement>("help").addEventListener("click", toggleHelp);

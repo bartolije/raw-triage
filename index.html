@@ -21,6 +21,8 @@
         <!-- Deux couches : l'aperçu léger, puis la pleine résolution par-dessus -->
         <img id="screen" class="layer" alt="" draggable="false" />
         <img id="full" class="layer" alt="" draggable="false" />
+        <!-- Zones autofocus : même cadre et même transformation que l'image -->
+        <div id="afLayer" class="layer afLayer"></div>
       </div>
 
       <header id="topbar" class="bar top">
@@ -53,7 +55,8 @@
         <dt><kbd>X</kbd> <kbd>↓</kbd></dt><dd>Écarter et avancer</dd>
         <dt><kbd>→</kbd> <kbd>Espace</kbd></dt><dd>Suivante sans juger</dd>
         <dt><kbd>←</kbd></dt><dd>Précédente</dd>
-        <dt><kbd>Z</kbd></dt><dd>Zoom 100 % (vrais pixels)</dd>
+        <dt><kbd>Z</kbd></dt><dd>Zoom 100 % sur le collimateur</dd>
+        <dt><kbd>A</kbd></dt><dd>Afficher le collimateur autofocus</dd>
         <dt><kbd>0</kbd></dt><dd>Ajuster à l'écran</dd>
         <dt>molette</dt><dd>Zoom progressif · glisser pour déplacer</dd>
         <dt><kbd>U</kbd> <kbd>⌘Z</kbd></dt><dd>Annuler le dernier verdict</dd>
@@ -62,6 +65,11 @@
         <dt><kbd>⌘O</kbd></dt><dd>Ouvrir un autre dossier</dd>
         <dt><kbd>?</kbd></dt><dd>Afficher/masquer cette aide</dd>
       </dl>
+      <p class="note">
+        Le collimateur montre où le boîtier a fait la mise au point, pas si la
+        photo est nette : à 600 mm, l'œil peut être sous le collimateur et
+        l'image floue de bougé. Zoomez pour juger.
+      </p>
       <p class="note">
         Garder ne déplace rien. Écarter range le fichier — et ses fichiers
         compagnons <code>.xmp</code>, <code>.dop</code>, JPEG jumeau — dans
