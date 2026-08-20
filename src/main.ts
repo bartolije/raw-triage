@@ -14,9 +14,29 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 type Verdict = "pending" | "keep" | "reject";
 
+/** Ce que le boîtier a consigné, déjà mis en forme par le backend.
+ *
+ *  Les valeurs traversent le pont prêtes à lire — « 1/500 », « f/6.3 » — plutôt
+ *  qu'en fractions brutes : le format d'un fichier RAW se décode d'un seul côté,
+ *  et c'est celui qui sait déjà le lire. */
+interface Shot {
+  horodatage?: string;
+  decalage?: string;
+  vitesse?: string;
+  ouverture?: string;
+  sensibilite?: number;
+  focale?: string;
+  correction?: string;
+  objectif?: string;
+  marque?: string;
+  boitier?: string;
+  orientation?: number;
+}
+
 interface Photo {
   name: string;
   verdict: Verdict;
+  shot: Shot;
 }
 
 interface Progress {
@@ -73,6 +93,15 @@ const afLayer = el<HTMLElement>("afLayer");
 const folderLabel = el<HTMLElement>("folder");
 const verdictBadge = el<HTMLElement>("verdictBadge");
 const summary = el<HTMLElement>("summary");
+const shotLine = el<HTMLElement>("shot");
+const shotFields = {
+  speed: el<HTMLElement>("shotSpeed"),
+  focal: el<HTMLElement>("shotFocal"),
+  iso: el<HTMLElement>("shotIso"),
+  aperture: el<HTMLElement>("shotAperture"),
+  bias: el<HTMLElement>("shotBias"),
+  lens: el<HTMLElement>("shotLens"),
+};
 
 // --- État -------------------------------------------------------------------
 
@@ -105,6 +134,9 @@ let generation = 0;
 /** Zones autofocus de la photo courante. */
 let afPoints: AfPoint[] = [];
 let showAf = true;
+/** Les réglages sont montrés d'emblée : c'est en jugeant un flou qu'on les
+ *  veut, et ce moment ne se prévoit pas. */
+let showShot = true;
 
 /** Images retenues en vie pour que le WebView garde leur version décodée.
  *
@@ -181,6 +213,7 @@ function show(index: number) {
   nameLabel.textContent = photo.name;
   positionLabel.textContent = `${current + 1} / ${photos.length}`;
   paintVerdict();
+  paintShot();
 
   // L'aperçu léger d'abord : il s'affiche presque immédiatement.
   fullLayer.classList.remove("ready");
@@ -241,6 +274,41 @@ function paintVerdict() {
   verdictBadge.hidden = false;
   verdictBadge.className = `verdict ${verdict}`;
   verdictBadge.textContent = verdict === "keep" ? "gardée" : "écartée";
+}
+
+/** Affiche les réglages de la photo courante.
+ *
+ *  Rien n'est demandé au backend : la fiche est arrivée avec la liste, si bien
+ *  que changer d'image ne coûte aucune attente.
+ */
+function paintShot() {
+  const shot = photos[current]?.shot ?? {};
+  const valeurs: [HTMLElement, string | undefined][] = [
+    [shotFields.speed, shot.vitesse],
+    [shotFields.focal, shot.focale],
+    [shotFields.iso, shot.sensibilite ? `ISO ${shot.sensibilite}` : undefined],
+    [shotFields.aperture, shot.ouverture],
+    // Une correction nulle n'apprend rien : on ne l'affiche que si la molette
+    // a réellement été tournée.
+    [shotFields.bias, shot.correction],
+    [shotFields.lens, shot.objectif],
+  ];
+
+  let renseignes = 0;
+  for (const [champ, valeur] of valeurs) {
+    champ.textContent = valeur ?? "";
+    champ.hidden = valeur === undefined;
+    if (valeur !== undefined) renseignes += 1;
+  }
+  // Une ligne vide vaut mieux qu'une ligne de tirets : sur un fichier dont on
+  // n'a rien pu lire, elle disparaît.
+  shotLine.hidden = !showShot || renseignes === 0;
+}
+
+function toggleShot() {
+  showShot = !showShot;
+  paintShot();
+  notify(showShot ? "Réglages affichés" : "Réglages masqués");
 }
 
 /** Place les cadres du collimateur sur l'image affichée. */
@@ -529,7 +597,9 @@ async function undoLast() {
     return;
   }
   // Seule la photo annulée a changé d'état.
-  if (result.verdict) photos[result.index].verdict = result.verdict;
+  if (result.verdict && result.index !== null) {
+    photos[result.index].verdict = result.verdict;
+  }
   applyProgress(result.progress);
   show(result.index);
   notify("Verdict annulé");
@@ -652,6 +722,10 @@ window.addEventListener("keydown", (event) => {
     case "a":
     case "A":
       toggleAf();
+      break;
+    case "i":
+    case "I":
+      toggleShot();
       break;
     case "s":
     case "S":

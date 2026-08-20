@@ -126,7 +126,14 @@ button:hover { background: rgba(255, 255, 255, 0.12); }
   transition: opacity 200ms ease;
   pointer-events: none;
 }
-.bar.top { top: 0; }
+/* Deux lignes dans la barre haute : l'identité de la photo, puis ses
+   réglages. Un élément large de cent pour cent s'installe forcément seul sur
+   sa ligne, ce qui laisse intact le placement à droite des badges. */
+.bar.top {
+  top: 0;
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
 .bar.bottom {
   bottom: 0;
   top: auto;
@@ -176,6 +183,40 @@ button:hover { background: rgba(255, 255, 255, 0.12); }
   font-variant-numeric: tabular-nums;
 }
 .badge.dim { margin-left: 0; color: var(--dim); }
+
+/* Les réglages de prise de vue. Chiffres à chasse fixe : dans une rafale seules
+   la vitesse et la focale changent, et sans cela toute la ligne se déplacerait
+   d'une image à l'autre. */
+.shot {
+  flex: 0 0 100%;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* `display: flex` l'emporte sur la règle du navigateur pour `hidden` : sans
+   cette ligne, masquer la ligne ne la masquerait pas. */
+.shot[hidden] { display: none; }
+
+/* Au téléobjectif, le flou se juge au rapport entre la vitesse et la focale :
+   ces deux-là sortent du gris, les autres restent du contexte. */
+.shot .lead { color: var(--ink); }
+
+/* L'objectif ne change pas au fil d'une session : il est là pour lever un
+   doute après un changement d'optique, jamais au point de pousser les valeurs. */
+.shot .lens {
+  max-width: 26ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shot .lens::before {
+  content: "·";
+  padding-right: 8px;
+  opacity: 0.5;
+}
 
 .counts { display: flex; gap: 16px; font-size: 12px; color: var(--dim); }
 .count b { font-variant-numeric: tabular-nums; color: var(--ink); }

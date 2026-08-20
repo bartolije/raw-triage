@@ -66,9 +66,13 @@ pub enum Verdict {
 pub struct Photo {
     pub name: String,
     pub verdict: Verdict,
-    /// Instant de prise de vue, en centièmes de seconde, à l'heure du boîtier.
-    /// Absent quand le fichier ne le déclare pas lisiblement.
-    pub instant: Option<i64>,
+    /// Ce que le boîtier a consigné : instant, exposition, objectif.
+    ///
+    /// La fiche voyage avec la liste plutôt que d'être redemandée photo par
+    /// photo. Elle est déjà en mémoire, lue au recensement, et quelques
+    /// centaines d'octets par image restent négligeables là où la moindre
+    /// attente au changement d'image se verrait.
+    pub shot: Metadata,
 }
 
 /// Ce qu'une photo a déjà livré, et qu'on ne relira pas.
@@ -236,11 +240,6 @@ impl Session {
         })
     }
 
-    /// La fiche de prise de vue d'une photo, lue au recensement.
-    pub fn meta_at(&self, index: usize) -> Option<Metadata> {
-        self.entries.get(index).map(|e| e.meta.clone())
-    }
-
     /// Réapplique les verdicts d'une session précédente, puis condense le
     /// journal pour qu'il ne grossisse pas d'une session à l'autre.
     fn restore_verdicts(&mut self) {
@@ -342,7 +341,7 @@ impl Session {
             .map(|e| Photo {
                 name: e.name.clone(),
                 verdict: e.verdict,
-                instant: e.meta.instant,
+                shot: e.meta.clone(),
             })
             .collect()
     }
