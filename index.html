@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tri RAW</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <!-- Accueil : tant qu'aucun dossier n'est choisi -->
+    <section id="welcome" class="welcome">
+      <h1>Tri RAW</h1>
+      <p class="tagline">Premier tri rapide, sans dématriçage et sans réseau.</p>
+      <button id="choose" class="primary">Choisir un dossier…</button>
+      <p class="hint">ou déposez un dossier dans la fenêtre</p>
+    </section>
+
+    <!-- Vue de tri -->
+    <main id="stage" class="stage" hidden>
+      <div id="canvas" class="canvas">
+        <!-- Deux couches : l'aperçu léger, puis la pleine résolution par-dessus -->
+        <img id="screen" class="layer" alt="" draggable="false" />
+        <img id="full" class="layer" alt="" draggable="false" />
+      </div>
+
+      <header id="topbar" class="bar top">
+        <span id="name" class="name"></span>
+        <span id="position" class="position"></span>
+        <span id="zoomLabel" class="badge" hidden></span>
+        <span id="quality" class="badge dim" hidden>aperçu</span>
+      </header>
+
+      <footer id="bottombar" class="bar bottom">
+        <div class="counts">
+          <span class="count keep"><b id="keptCount">0</b> gardées</span>
+          <span class="count reject"><b id="rejectCount">0</b> écartées</span>
+          <span class="count pending"><b id="pendingCount">0</b> à voir</span>
+        </div>
+        <div class="progress"><div id="progressBar" class="progressFill"></div></div>
+        <button id="help" class="ghost" title="Raccourcis (?)">?</button>
+      </footer>
+
+      <!-- Retour visuel du verdict -->
+      <div id="flash" class="flash"></div>
+      <div id="toast" class="toast" hidden></div>
+    </main>
+
+    <!-- Aide -->
+    <aside id="shortcuts" class="shortcuts" hidden>
+      <h2>Raccourcis</h2>
+      <dl>
+        <dt><kbd>K</kbd> <kbd>↑</kbd></dt><dd>Garder et avancer</dd>
+        <dt><kbd>X</kbd> <kbd>↓</kbd></dt><dd>Écarter et avancer</dd>
+        <dt><kbd>→</kbd> <kbd>Espace</kbd></dt><dd>Suivante sans juger</dd>
+        <dt><kbd>←</kbd></dt><dd>Précédente</dd>
+        <dt><kbd>Z</kbd></dt><dd>Zoom 100 % (vrais pixels)</dd>
+        <dt><kbd>0</kbd></dt><dd>Ajuster à l'écran</dd>
+        <dt>molette</dt><dd>Zoom progressif · glisser pour déplacer</dd>
+        <dt><kbd>U</kbd> <kbd>⌘Z</kbd></dt><dd>Annuler le dernier verdict</dd>
+        <dt><kbd>F</kbd></dt><dd>Plein écran</dd>
+        <dt><kbd>R</kbd></dt><dd>Révéler dans le Finder</dd>
+        <dt><kbd>⌘O</kbd></dt><dd>Ouvrir un autre dossier</dd>
+        <dt><kbd>?</kbd></dt><dd>Afficher/masquer cette aide</dd>
+      </dl>
+      <p class="note">
+        Garder ne déplace rien. Écarter range le fichier — et ses fichiers
+        compagnons <code>.xmp</code>, <code>.dop</code>, JPEG jumeau — dans
+        <code>_rejet/</code>, à côté de vos photos. Rien n'est supprimé.
+      </p>
+      <button id="closeHelp" class="ghost">Fermer</button>
+    </aside>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

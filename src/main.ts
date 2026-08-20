@@ -1,0 +1,476 @@
+/**
+ * Interface de tri.
+ *
+ * Le backend expose les aperçus déjà présents dans les RAW via des URL
+ * `raw://localhost/<niveau>/<index>`. Le WebView les décode en natif, ce qui
+ * rend l'affichage suffisamment rapide pour enchaîner les photos au clavier.
+ */
+
+import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+
+type Verdict = "pending" | "keep" | "reject";
+
+interface Photo {
+  name: string;
+  verdict: Verdict;
+  bytes: number;
+}
+
+interface Progress {
+  total: number;
+  kept: number;
+  rejected: number;
+  pending: number;
+}
+
+interface Opened {
+  root: string;
+  photos: Photo[];
+  progress: Progress;
+}
+
+interface Undone {
+  index: number | null;
+  progress: Progress;
+  photos: Photo[];
+}
+
+// --- Éléments ---------------------------------------------------------------
+
+const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+const welcome = el<HTMLElement>("welcome");
+const stage = el<HTMLElement>("stage");
+const canvas = el<HTMLElement>("canvas");
+const screenLayer = el<HTMLImageElement>("screen");
+const fullLayer = el<HTMLImageElement>("full");
+const nameLabel = el<HTMLElement>("name");
+const positionLabel = el<HTMLElement>("position");
+const zoomLabel = el<HTMLElement>("zoomLabel");
+const qualityLabel = el<HTMLElement>("quality");
+const keptCount = el<HTMLElement>("keptCount");
+const rejectCount = el<HTMLElement>("rejectCount");
+const pendingCount = el<HTMLElement>("pendingCount");
+const progressBar = el<HTMLElement>("progressBar");
+const flash = el<HTMLElement>("flash");
+const toast = el<HTMLElement>("toast");
+const shortcuts = el<HTMLElement>("shortcuts");
+
+// --- État -------------------------------------------------------------------
+
+let photos: Photo[] = [];
+let current = 0;
+
+/** Facteur appliqué par-dessus l'ajustement à l'écran. 1 = image ajustée. */
+let zoom = 1;
+let pan = { x: 0, y: 0 };
+/** Dimensions de l'image affichée, connues une fois chargée. */
+let natural = { w: 0, h: 0 };
+/** Distingue les chargements successifs : une image lente ne doit pas
+ *  s'afficher après qu'on a déjà changé de photo. */
+let generation = 0;
+
+/** Images retenues en vie pour que le WebView garde leur version décodée. */
+const warm = new Map<string, HTMLImageElement>();
+const WARM_LIMIT = 24;
+
+// --- Ouverture d'un dossier -------------------------------------------------
+
+async function chooseFolder() {
+  const picked = await open({ directory: true, multiple: false, title: "Dossier de photos" });
+  if (typeof picked === "string") await openFolder(picked);
+}
+
+async function openFolder(path: string) {
+  try {
+    const opened = await invoke<Opened>("open_folder", { path });
+    if (opened.photos.length === 0) {
+      notify("Aucun fichier RAW dans ce dossier");
+      return;
+    }
+    photos = opened.photos;
+    warm.clear();
+    welcome.hidden = true;
+    stage.hidden = false;
+    applyProgress(opened.progress);
+
+    // Reprendre là où le tri s'était arrêté.
+    const next = photos.findIndex((p) => p.verdict === "pending");
+    show(next === -1 ? 0 : next);
+  } catch (error) {
+    notify(String(error));
+  }
+}
+
+// --- Affichage --------------------------------------------------------------
+
+const url = (level: "full" | "screen" | "thumb", index: number) =>
+  `raw://localhost/${level}/${index}`;
+
+function show(index: number) {
+  if (photos.length === 0) return;
+  current = Math.max(0, Math.min(index, photos.length - 1));
+  const mine = ++generation;
+
+  const photo = photos[current];
+  nameLabel.textContent = photo.name;
+  positionLabel.textContent = `${current + 1} / ${photos.length}`;
+
+  // L'aperçu léger d'abord : il s'affiche presque immédiatement.
+  fullLayer.classList.remove("ready");
+  qualityLabel.hidden = false;
+  screenLayer.src = url("screen", current);
+
+  // Puis la pleine résolution, qui prend sa place dès qu'elle est décodée.
+  const full = new Image();
+  full.src = url("full", current);
+  full
+    .decode()
+    .then(() => {
+      if (mine !== generation) return; // on a changé de photo entre temps
+      fullLayer.src = full.src;
+      fullLayer.classList.add("ready");
+      qualityLabel.hidden = true;
+      natural = { w: full.naturalWidth, h: full.naturalHeight };
+      applyTransform();
+    })
+    .catch(() => {
+      if (mine === generation) qualityLabel.textContent = "aperçu seul";
+    });
+
+  preloadAround(current);
+}
+
+/**
+ * Prépare les photos voisines. L'aperçu léger est préchargé largement, la
+ * pleine résolution seulement sur les deux suivantes : une image de 24 Mpx
+ * décodée occupe près de 100 Mo, il ne faut pas en accumuler.
+ */
+function preloadAround(index: number) {
+  for (let offset = -3; offset <= 6; offset++) {
+    const at = index + offset;
+    if (at < 0 || at >= photos.length || offset === 0) continue;
+    retain(url("screen", at));
+    if (offset >= 1 && offset <= 2) retain(url("full", at));
+  }
+}
+
+function retain(src: string) {
+  if (warm.has(src)) return;
+  const image = new Image();
+  image.src = src;
+  warm.set(src, image);
+  // File d'attente simple : les entrées les plus anciennes sortent d'abord.
+  if (warm.size > WARM_LIMIT) {
+    const oldest = warm.keys().next().value;
+    if (oldest !== undefined) warm.delete(oldest);
+  }
+}
+
+// --- Zoom et déplacement ----------------------------------------------------
+
+/** Échelle d'ajustement : combien de pixels CSS pour un pixel d'image. */
+function fitScale() {
+  if (!natural.w || !natural.h) return 1;
+  return Math.min(canvas.clientWidth / natural.w, canvas.clientHeight / natural.h);
+}
+
+/**
+ * Facteur pour lequel un pixel de l'image occupe un pixel physique de l'écran.
+ * Sur un écran Retina, l'image doit être agrandie deux fois plus qu'on ne
+ * l'imagine — c'est ce niveau qui permet de juger réellement la netteté.
+ */
+function pixelPerfectZoom() {
+  const fit = fitScale();
+  return fit > 0 ? 1 / (fit * window.devicePixelRatio) : 1;
+}
+
+function applyTransform() {
+  clampPan();
+  const transform = `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`;
+  screenLayer.style.transform = transform;
+  fullLayer.style.transform = transform;
+
+  const showing = zoom > 1.01;
+  canvas.classList.toggle("pixelated", zoom >= pixelPerfectZoom() * 0.99);
+  zoomLabel.hidden = !showing;
+  if (showing) {
+    // Rapporté au pixel physique : 100 % = un pixel d'image par pixel d'écran.
+    const percent = Math.round((zoom / pixelPerfectZoom()) * 100);
+    zoomLabel.textContent = `${percent} %`;
+  }
+}
+
+/** Empêche l'image de se décoller des bords : on ne pane que dans la matière. */
+function clampPan() {
+  const fit = fitScale();
+  const shownW = natural.w * fit * zoom;
+  const shownH = natural.h * fit * zoom;
+  const slackX = Math.max(0, (shownW - canvas.clientWidth) / 2);
+  const slackY = Math.max(0, (shownH - canvas.clientHeight) / 2);
+  pan.x = Math.max(-slackX, Math.min(slackX, pan.x));
+  pan.y = Math.max(-slackY, Math.min(slackY, pan.y));
+}
+
+/**
+ * Change le zoom en gardant fixe le point visé.
+ * `focus` est exprimé par rapport au centre du cadre ; sans lui, on zoome au
+ * centre.
+ */
+function setZoom(next: number, focus?: { x: number; y: number }) {
+  const target = Math.max(1, Math.min(next, pixelPerfectZoom() * 4));
+  const point = focus ?? { x: 0, y: 0 };
+  // Conserver le point de l'image situé sous le curseur.
+  pan.x = point.x - (target / zoom) * (point.x - pan.x);
+  pan.y = point.y - (target / zoom) * (point.y - pan.y);
+  zoom = target;
+  if (zoom === 1) pan = { x: 0, y: 0 };
+  applyTransform();
+}
+
+function fitToScreen() {
+  zoom = 1;
+  pan = { x: 0, y: 0 };
+  applyTransform();
+}
+
+/** Bascule entre l'image ajustée et les vrais pixels. */
+function togglePixelPerfect() {
+  if (zoom > 1.01) fitToScreen();
+  else setZoom(pixelPerfectZoom());
+}
+
+canvas.addEventListener(
+  "wheel",
+  (event) => {
+    event.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const focus = {
+      x: event.clientX - rect.left - rect.width / 2,
+      y: event.clientY - rect.top - rect.height / 2,
+    };
+    // Pas multiplicatif : le zoom paraît linéaire à l'usage.
+    setZoom(zoom * Math.exp(-event.deltaY * 0.0022), focus);
+  },
+  { passive: false }
+);
+
+let dragging: { x: number; y: number } | null = null;
+
+canvas.addEventListener("pointerdown", (event) => {
+  if (zoom <= 1.01) return;
+  dragging = { x: event.clientX - pan.x, y: event.clientY - pan.y };
+  canvas.classList.add("grabbing");
+  canvas.setPointerCapture(event.pointerId);
+});
+
+canvas.addEventListener("pointermove", (event) => {
+  if (!dragging) return;
+  pan = { x: event.clientX - dragging.x, y: event.clientY - dragging.y };
+  applyTransform();
+});
+
+const endDrag = () => {
+  dragging = null;
+  canvas.classList.remove("grabbing");
+};
+canvas.addEventListener("pointerup", endDrag);
+canvas.addEventListener("pointercancel", endDrag);
+
+// Un double-clic amène directement aux vrais pixels sur le point visé.
+canvas.addEventListener("dblclick", (event) => {
+  const rect = canvas.getBoundingClientRect();
+  if (zoom > 1.01) return fitToScreen();
+  setZoom(pixelPerfectZoom(), {
+    x: event.clientX - rect.left - rect.width / 2,
+    y: event.clientY - rect.top - rect.height / 2,
+  });
+});
+
+// --- Verdicts ---------------------------------------------------------------
+
+async function decide(keep: boolean) {
+  if (photos.length === 0) return;
+  const index = current;
+  const photo = photos[index];
+
+  flash.className = "flash";
+  // Forcer un nouveau cycle pour que l'animation se rejoue à l'identique.
+  void flash.offsetWidth;
+  flash.classList.add(keep ? "keep" : "reject");
+
+  photo.verdict = keep ? "keep" : "reject";
+  advance();
+
+  try {
+    const progress = await invoke<Progress>("decide", { index, keep });
+    applyProgress(progress);
+  } catch (error) {
+    photo.verdict = "pending";
+    notify(String(error));
+  }
+}
+
+/** Passe à la photo suivante encore à juger, sinon simplement à la suivante. */
+function advance() {
+  const nextPending = photos.findIndex((p, i) => i > current && p.verdict === "pending");
+  if (nextPending !== -1) return show(nextPending);
+  if (current < photos.length - 1) return show(current + 1);
+  notify("Fin du dossier");
+}
+
+async function undoLast() {
+  const result = await invoke<Undone>("undo");
+  if (result.index === null) {
+    notify("Rien à annuler");
+    return;
+  }
+  photos = result.photos;
+  applyProgress(result.progress);
+  show(result.index);
+  notify("Verdict annulé");
+}
+
+function applyProgress(progress: Progress) {
+  keptCount.textContent = String(progress.kept);
+  rejectCount.textContent = String(progress.rejected);
+  pendingCount.textContent = String(progress.pending);
+  const done = progress.total - progress.pending;
+  const ratio = progress.total === 0 ? 0 : (done / progress.total) * 100;
+  progressBar.style.width = `${ratio}%`;
+}
+
+// --- Divers -----------------------------------------------------------------
+
+let toastTimer: number | undefined;
+
+function notify(message: string) {
+  toast.textContent = message;
+  toast.hidden = false;
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => (toast.hidden = true), 2200);
+}
+
+async function reveal() {
+  const path = await invoke<string | null>("photo_path", { index: current });
+  if (path) await revealItemInDir(path);
+}
+
+async function toggleFullscreen() {
+  const window = getCurrentWindow();
+  await window.setFullscreen(!(await window.isFullscreen()));
+}
+
+function toggleHelp() {
+  shortcuts.hidden = !shortcuts.hidden;
+}
+
+// --- Clavier ----------------------------------------------------------------
+
+window.addEventListener("keydown", (event) => {
+  // Laisser passer les raccourcis système, sauf ceux qu'on revendique.
+  const meta = event.metaKey || event.ctrlKey;
+
+  if (meta && event.key.toLowerCase() === "o") {
+    event.preventDefault();
+    void chooseFolder();
+    return;
+  }
+  if (meta && event.key.toLowerCase() === "z") {
+    event.preventDefault();
+    void undoLast();
+    return;
+  }
+  if (meta) return;
+
+  switch (event.key) {
+    case "k":
+    case "K":
+    case "ArrowUp":
+      event.preventDefault();
+      void decide(true);
+      break;
+    case "x":
+    case "X":
+    case "ArrowDown":
+    case "Delete":
+    case "Backspace":
+      event.preventDefault();
+      void decide(false);
+      break;
+    case "ArrowRight":
+    case " ":
+    case "l":
+      event.preventDefault();
+      show(current + 1);
+      break;
+    case "ArrowLeft":
+    case "h":
+      event.preventDefault();
+      show(current - 1);
+      break;
+    case "z":
+    case "Z":
+      event.preventDefault();
+      togglePixelPerfect();
+      break;
+    case "0":
+      fitToScreen();
+      break;
+    case "u":
+    case "U":
+      void undoLast();
+      break;
+    case "f":
+    case "F":
+      void toggleFullscreen();
+      break;
+    case "r":
+    case "R":
+      void reveal();
+      break;
+    case "?":
+      toggleHelp();
+      break;
+    case "Escape":
+      if (!shortcuts.hidden) shortcuts.hidden = true;
+      break;
+  }
+});
+
+// Les barres s'effacent quand la souris est immobile, pour laisser la photo seule.
+let idleTimer: number | undefined;
+function wake() {
+  stage.classList.remove("idle");
+  window.clearTimeout(idleTimer);
+  idleTimer = window.setTimeout(() => stage.classList.add("idle"), 2600);
+}
+window.addEventListener("pointermove", wake);
+window.addEventListener("keydown", wake);
+wake();
+
+window.addEventListener("resize", applyTransform);
+
+el<HTMLButtonElement>("choose").addEventListener("click", () => void chooseFolder());
+el<HTMLButtonElement>("help").addEventListener("click", toggleHelp);
+el<HTMLButtonElement>("closeHelp").addEventListener("click", toggleHelp);
+
+// Un dossier fourni au lancement ouvre le tri sans passer par le sélecteur.
+void invoke<string | null>("initial_folder").then((folder) => {
+  if (folder) void openFolder(folder);
+});
+
+// Dépôt d'un dossier — ou d'un fichier, dont on prend le dossier parent.
+void getCurrentWebview().onDragDropEvent((event) => {
+  if (event.payload.type !== "drop") return;
+  const [first] = event.payload.paths;
+  if (!first) return;
+  const folder = /\.[A-Za-z0-9]{2,5}$/.test(first)
+    ? first.slice(0, first.lastIndexOf("/"))
+    : first;
+  void openFolder(folder);
+});

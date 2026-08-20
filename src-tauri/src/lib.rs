@@ -1,0 +1,228 @@
+//! Application de tri rapide de fichiers RAW.
+//!
+//! Le principe : ne jamais dématricer. Les boîtiers écrivent déjà dans le RAW
+//! des JPEG développés (vignette, aperçu écran, et pleine résolution sur les
+//! modèles récents). On les sert tels quels au WebView, qui les décode en
+//! natif. Afficher une photo revient donc à lire quelques mégaoctets, pas à
+//! reconstruire 24 millions de pixels.
+
+mod extract;
+mod session;
+
+use session::{Session, Verdict};
+use std::path::PathBuf;
+use std::sync::Mutex;
+use tauri::http::{Response, StatusCode};
+use tauri::{Manager, State};
+
+#[derive(Default)]
+struct AppState {
+    session: Mutex<Session>,
+}
+
+#[derive(serde::Serialize)]
+struct Opened {
+    root: String,
+    photos: Vec<session::Photo>,
+    progress: session::Progress,
+}
+
+/// Recense les RAW d'un dossier et démarre une session de tri.
+#[tauri::command]
+fn open_folder(state: State<'_, AppState>, path: String) -> Result<Opened, String> {
+    let root = PathBuf::from(&path);
+    let opened = Session::open(&root).map_err(|e| format!("Dossier illisible : {e}"))?;
+
+    let response = Opened {
+        root: opened.root().display().to_string(),
+        photos: opened.photos(),
+        progress: opened.progress(),
+    };
+    *state.session.lock().unwrap() = opened;
+    Ok(response)
+}
+
+/// Enregistre un verdict. `keep` laisse la photo en place, un rejet la déplace.
+#[tauri::command]
+fn decide(state: State<'_, AppState>, index: usize, keep: bool) -> Result<session::Progress, String> {
+    let mut session = state.session.lock().unwrap();
+    let verdict = if keep { Verdict::Keep } else { Verdict::Reject };
+    session
+        .decide(index, verdict)
+        .map_err(|e| format!("Déplacement impossible : {e}"))?;
+    Ok(session.progress())
+}
+
+#[derive(serde::Serialize)]
+struct Undone {
+    index: Option<usize>,
+    progress: session::Progress,
+    photos: Vec<session::Photo>,
+}
+
+/// Défait le dernier verdict et indique la photo à réafficher.
+#[tauri::command]
+fn undo(state: State<'_, AppState>) -> Undone {
+    let mut session = state.session.lock().unwrap();
+    let index = session.undo();
+    Undone {
+        index,
+        progress: session.progress(),
+        photos: session.photos(),
+    }
+}
+
+/// Ramène toutes les photos écartées dans le dossier de départ.
+#[tauri::command]
+fn restore_all(state: State<'_, AppState>) -> Result<usize, String> {
+    let mut session = state.session.lock().unwrap();
+    session
+        .restore_all()
+        .map_err(|e| format!("Restauration impossible : {e}"))
+}
+
+/// Chemin complet d'une photo, pour la révéler dans le Finder.
+#[tauri::command]
+fn photo_path(state: State<'_, AppState>, index: usize) -> Option<String> {
+    let session = state.session.lock().unwrap();
+    session.path_at(index).map(|p| p.display().to_string())
+}
+
+/// Dossier indiqué au lancement, s'il y en a un.
+///
+/// Permet d'ouvrir un tri sans passer par le sélecteur : glisser un dossier sur
+/// l'icône de l'application, ou l'appeler depuis le terminal.
+#[tauri::command]
+fn initial_folder() -> Option<String> {
+    std::env::args()
+        .skip(1)
+        .find(|arg| !arg.starts_with('-'))
+        .or_else(|| std::env::var("RAW_TRIAGE_FOLDER").ok())
+        .filter(|path| PathBuf::from(path).is_dir())
+}
+
+/// Niveau de détail demandé par l'interface.
+enum Level {
+    /// Le plus grand aperçu disponible : ce qu'il faut pour juger la netteté.
+    Full,
+    /// Un aperçu léger, affiché immédiatement en attendant le précédent.
+    Screen,
+    /// Vignette du film strip.
+    Thumb,
+}
+
+impl Level {
+    fn parse(name: &str) -> Option<Self> {
+        match name {
+            "full" => Some(Level::Full),
+            "screen" => Some(Level::Screen),
+            "thumb" => Some(Level::Thumb),
+            _ => None,
+        }
+    }
+
+    /// Choisit un aperçu dans la liste, triée du plus grand au plus petit.
+    fn pick(&self, previews: &[extract::PreviewRef]) -> Option<extract::PreviewRef> {
+        match self {
+            Level::Full => previews.first().copied(),
+            Level::Thumb => previews.last().copied(),
+            // Le plus grand aperçu qui reste léger à décoder ; à défaut, la
+            // pleine résolution, qu'on affichera un peu plus tard.
+            Level::Screen => previews
+                .iter()
+                .find(|p| p.width <= 2048)
+                .or_else(|| previews.first())
+                .copied(),
+        }
+    }
+}
+
+fn error(status: StatusCode, message: &str) -> Response<Vec<u8>> {
+    Response::builder()
+        .status(status)
+        .header("Content-Type", "text/plain; charset=utf-8")
+        .body(message.as_bytes().to_vec())
+        .unwrap()
+}
+
+/// Sert un aperçu à partir de l'URL `raw://localhost/<niveau>/<index>`.
+fn serve(app: &tauri::AppHandle, uri_path: &str) -> Response<Vec<u8>> {
+    let mut parts = uri_path.trim_start_matches('/').split('/');
+    let Some(level) = parts.next().and_then(Level::parse) else {
+        return error(StatusCode::BAD_REQUEST, "niveau inconnu");
+    };
+    let Some(index) = parts.next().and_then(|i| i.parse::<usize>().ok()) else {
+        return error(StatusCode::BAD_REQUEST, "index invalide");
+    };
+
+    // Le verrou n'est tenu que le temps de relever le chemin : la lecture du
+    // fichier, elle, ne doit pas bloquer les verdicts.
+    let path = {
+        let state = app.state::<AppState>();
+        let session = state.session.lock().unwrap();
+        match session.path_at(index) {
+            Some(path) => path.to_owned(),
+            None => return error(StatusCode::NOT_FOUND, "photo inconnue"),
+        }
+    };
+
+    let Ok(file) = std::fs::File::open(&path) else {
+        return error(StatusCode::NOT_FOUND, "fichier introuvable");
+    };
+    // Projeter le fichier en mémoire ne lit que les pages réellement
+    // consultées : l'en-tête, puis les quelques mégaoctets de l'aperçu — au
+    // lieu des dizaines de mégaoctets du RAW entier.
+    //
+    // Sûreté : une modification du fichier par un autre programme pendant la
+    // lecture invaliderait la projection. Le tri opère sur des fichiers que
+    // l'utilisateur vient de copier et que lui seul manipule.
+    let Ok(map) = (unsafe { memmap2::Mmap::map(&file) }) else {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "lecture impossible");
+    };
+
+    let previews = extract::previews(&map);
+    let Some(chosen) = level.pick(&previews) else {
+        return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "aucun aperçu dans ce RAW");
+    };
+    let Some(bytes) = chosen.slice(&map) else {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "aperçu tronqué");
+    };
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("Content-Type", "image/jpeg")
+        // L'interface réaffiche souvent les mêmes images en naviguant d'avant
+        // en arrière : laisser le WebView les garder évite de relire le disque.
+        .header("Cache-Control", "private, max-age=600")
+        .header("X-Preview-Width", chosen.width.to_string())
+        .header("X-Preview-Height", chosen.height.to_string())
+        .body(bytes.to_vec())
+        .unwrap()
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(AppState::default())
+        .invoke_handler(tauri::generate_handler![
+            open_folder,
+            decide,
+            undo,
+            restore_all,
+            photo_path,
+            initial_folder
+        ])
+        .register_asynchronous_uri_scheme_protocol("raw", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            let path = request.uri().path().to_owned();
+            // Servir depuis un thread dédié : une lecture disque lente ne doit
+            // jamais figer l'interface.
+            std::thread::spawn(move || {
+                responder.respond(serve(&app, &path));
+            });
+        })
+        .run(tauri::generate_context!())
+        .expect("démarrage de l'application");
+}
