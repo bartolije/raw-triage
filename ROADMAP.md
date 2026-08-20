@@ -6,17 +6,22 @@ safari, et la publication de quelques photos par jour sur Polarsteps.
 Les points marqués **vérifié** l'ont été sur des CR3 réels de Canon R6 et
 R6 Mark II. Les autres sont des intentions, pas des certitudes.
 
-## Avant le départ, sur les boîtiers
+## Sur les boîtiers
 
-Rien à coder, mais sans ça le reste ne servira à rien.
-
-- **Activer le géomarquage** via Canon Camera Connect en Bluetooth. **Vérifié :
-  aucune donnée GPS dans les fichiers d'essai** — le R6 Mark II n'a pas de
-  récepteur intégré. Sans cette étape, aucun export ne pourra être placé sur une
-  carte, quoi que fasse l'application.
+- **Heure d'été — réglée.** Les fichiers d'essai déclaraient un décalage d'une
+  heure faux, l'heure affichée étant juste : le réglage saisonnier n'avait pas
+  été activé. Sans conséquence pour le classement, qui se fonde sur l'heure
+  murale, mais tout ce qui ramène à l'heure universelle en dépendait.
 - **Synchroniser l'horloge des deux boîtiers.** **Vérifié : 48 h d'écart** entre
-  les fichiers R6 et R6 Mark II d'une même série. Tout classement chronologique,
-  et donc tout groupement par rafale, en dépend.
+  les fichiers du R6 et du R6 Mark II d'une même série. Tout classement
+  chronologique, et donc tout groupement par rafale, en dépend.
+- **Géomarquage — écarté, et sans conséquence.** Le boîtier n'a pas de
+  récepteur ; le seul moyen serait une liaison Bluetooth permanente avec le
+  téléphone, dont la batterie est déjà prise par le suivi de trajet.
+  Or ce suivi enregistre la trace de toute façon : associer les photos à une
+  position reste possible après coup, en la recoupant avec l'heure de prise de
+  vue — ce que le réglage ci-dessus rend maintenant exact. Rien à faire sur le
+  terrain, la même information au retour.
 
 > **État au 20 août 2026** : le socle, le classement chronologique et
 > l'affichage des réglages sont en place. Restent le groupement par rafale et
