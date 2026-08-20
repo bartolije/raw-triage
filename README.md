@@ -48,11 +48,13 @@ cadrage figé le perdrait de vue.
 Les zones sont dessinées en crochets d'angle, verts quand le boîtier signale
 qu'elles ont accroché.
 
+La zone épouse le sujet détecté : mesurée entre 3,6 % et 16 % de la largeur de
+l'image selon les fichiers, et pas toujours carrée. Ce n'est donc pas un
+collimateur ponctuel mais l'emprise de ce que le boîtier a reconnu.
+
 > Ce repère indique où le boîtier a **visé**, pas si la photo est **nette**.
 > À 600 mm, l'œil peut être pile sous le collimateur et l'image floue de bougé.
-> Le collimateur a par ailleurs une taille fixe — environ 3,7 % de la largeur —
-> donc plusieurs fois celle d'un œil sur un sujet lointain. C'est un point de
-> départ pour le regard, pas un verdict.
+> C'est un point de départ pour le regard, pas un verdict.
 
 Lecture faite sans dépendance externe, depuis les notes constructeur du fichier.
 Les valeurs concordent avec celles d'exiftool sur l'ensemble des photos d'essai.
@@ -100,11 +102,13 @@ volontairement la seule étape destructive, et elle vous appartient.
 
 ## Limites connues
 
-- **HDR-PQ** : dans ce mode, Canon écrit l'aperçu pleine résolution en HEIF et
-  non en JPEG. Il n'est alors pas trouvé, et le zoom 100 % retombe sur l'aperçu
-  1620×1080 — donc flou à fort grossissement.
+- **HDR-PQ** : dans ce mode, Canon écrirait l'aperçu pleine résolution en HEIF
+  et non en JPEG ; il ne serait pas trouvé, et le zoom 100 % retomberait sur
+  l'aperçu 1620×1080. Non rencontré à ce jour — les fichiers d'essai sont tous
+  en sRGB, HDR désactivé.
 - **Autofocus multi-zones** : le code affiche toutes les zones actives, mais n'a
-  été confronté qu'à des fichiers n'en déclarant qu'une.
+  été confronté qu'à des fichiers n'en déclarant qu'une, y compris en conditions
+  réelles.
 - Un boîtier qui n'embarque pas de JPEG pleine résolution reste triable, mais son
   zoom 100 % sera limité à la résolution de l'aperçu disponible.
 - L'application n'est pas signée par un compte développeur Apple.

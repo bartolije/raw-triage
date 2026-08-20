@@ -110,8 +110,21 @@ par fichier, et reste disponible pour le reste de la session.
 
 ### 2. Export JPEG en une touche
 
-Écrire l'aperçu pleine résolution dans `_export/`. La tranche est déjà localisée
-par `extract.rs` : c'est une copie, sans dématriçage.
+Écrire dans `_export/` de quoi publier directement.
+
+**Deux chemins, selon la façon de photographier — et le premier rend ce point
+presque gratuit.**
+
+En prise de vue simultanée RAW et JPEG, le JPEG du boîtier est déjà là, à côté
+du RAW. Vérifié sur les fichiers réels : il porte un segment de métadonnées
+complet — date, orientation, exposition — et pèse trois fois l'aperçu embarqué,
+donc il est de meilleure qualité. Exporter revient alors à le copier. Rien à
+fabriquer.
+
+Sans JPEG du boîtier, il faut extraire l'aperçu pleine résolution et lui
+fabriquer un segment de métadonnées, comme décrit ci-dessous. C'est le seul
+chantier conséquent de ce rang : à arbitrer contre le coût d'occupation des
+cartes mémoire, la prise de vue simultanée doublant presque le volume.
 
 **Point bloquant vérifié.** Le flux extrait d'un CR3 ne contient que ses tables
 de quantification et de Huffman, son en-tête de trame, puis les données
@@ -140,13 +153,26 @@ dont on a retenu une image.
 tiennent. Il faut la fraction de seconde, présente dans les fichiers d'essai
 (`15:51:04.49`).
 
-**Non calibré** : aucune des photos d'essai n'est une vraie rafale, l'écart le
-plus court y étant de trois secondes et demie. Le seuil devra être réglé sur de
-vraies séries, et sans doute rendu ajustable.
+**Calibré sur de vraies rafales** (21 photos, R6 Mark II, cadence basse) :
+
+| | nombre | plus court | plus long |
+|---|---|---|---|
+| écarts dans une rafale | 14 | 0,29 s | 0,34 s |
+| écarts entre rafales | 6 | 1,83 s | 6,73 s |
+
+Rien entre 0,34 et 1,83 seconde : la séparation est franche. **Un seuil d'une
+seconde** laisse une marge de trois fois au-dessus des écarts internes tout en
+distinguant deux rafales rapprochées — préférable à une seconde et demie, dont
+le plus petit écart observé entre rafales n'est pas si loin. À cadence élevée,
+les écarts internes tomberaient vers vingt-cinq millisecondes, ce qui élargit
+encore la marge. À rendre ajustable malgré tout.
 
 ### 4. Afficher les données de prise de vue
 
-Vitesse, ouverture, sensibilité, focale, correction d'exposition. Juger un flou
+Vitesse, ouverture, sensibilité, focale, correction d'exposition. Pour
+l'objectif, lire le nom qu'il déclare lui-même plutôt que la table de
+correspondance du boîtier : celle-ci désigne le Sigma 150-600 comme un
+« 70-200 ou autre objectif Sigma ». Juger un flou
 au 600 mm sans savoir si l'on était au 1/250 ou au 1/2500, c'est deviner : la
 vitesse dit si le flou vient du bougé, la sensibilité si le grain est normal.
 
@@ -173,16 +199,15 @@ identiques.
 Les vignettes de 17 Ko sont déjà repérées dans les fichiers. À noter : le niveau
 correspondant vient d'être retiré du code, faute d'usage — il faudra le rétablir.
 
-### 8. HDR-PQ
+### 8. HDR-PQ — sans objet pour l'instant
 
-**À ne pas croire gratuit.** L'idée serait de servir l'aperçu tel quel puisque
-macOS décode le HEIC nativement. Mais dans un CR3 en HDR-PQ, l'aperçu n'est pas
-un fichier HEIC autonome : c'est un flux HEVC nu dans le conteneur. Le servir
-tel quel ne suffira pas — il faudrait lui reconstruire un conteneur HEIF valide
-autour. Faisable, mais c'est un chantier, pas un ajustement.
+**Vérifié sur les fichiers réels : le mode n'est pas utilisé.** Tous sont en
+sRGB, plage dynamique étendue désactivée, et leur aperçu pleine résolution est
+un JPEG ordinaire, correctement trouvé.
 
-À vérifier d'abord : est-ce que ce mode est même utilisé ? Si les photos de
-safari sont en JPEG standard, le sujet disparaît.
+À garder en mémoire seulement si ce réglage changeait. Ce ne serait alors pas un
+simple ajustement d'en-tête : l'aperçu y est un flux HEVC nu, qu'il faudrait
+envelopper dans un conteneur valide.
 
 ### 9. Signaler les hautes lumières brûlées
 
