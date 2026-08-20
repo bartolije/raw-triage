@@ -158,6 +158,11 @@ src-tauri/src/
   lib.rs              commandes et service des images
 ```
 
+## Suite
+
+Les évolutions envisagées sont dans [ROADMAP.md](ROADMAP.md) : export JPEG
+prêt à publier, groupement par rafale, données de prise de vue à l'écran.
+
 ## Licence
 
 MIT.
