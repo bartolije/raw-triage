@@ -1,16 +1,18 @@
 # Tri RAW
 
 Visionneuse de tri rapide pour fichiers RAW. Premier passage « je garde / j'écarte »
-au clavier, sans dématriçage, sans réseau, sans catalogue.
+au clavier, en local, sans réseau et sans catalogue.
 
 Pensée pour le retour de safari ou de shooting : on vide la carte dans un dossier,
 on ouvre l'appli, on tranche photo par photo. Ce qui survit part ensuite vers
 DxO PureRAW ou un second passage plus fin.
 
-## Comment c'est rapide
+macOS Apple Silicon. Testé sur des CR3 de Canon R6 et R6 Mark II.
+
+## Pourquoi c'est rapide
 
 Un RAW ne contient pas que les données du capteur : le boîtier y écrit aussi
-plusieurs images JPEG déjà développées. Sur un Canon R6 / R6 Mark II :
+plusieurs images JPEG déjà développées. Sur un Canon R6 Mark II :
 
 | Niveau | Résolution | Poids | Usage |
 |---|---|---|---|
@@ -22,14 +24,38 @@ L'appli les extrait et les envoie telles quelles au moteur de rendu, qui les
 décode en natif. **Aucun dématriçage n'est effectué** : afficher une photo
 revient à lire quelques mégaoctets, pas à reconstruire 24 millions de pixels.
 Le repérage des aperçus dans le fichier prend de 2 à 10 µs, et le fichier est
-projeté en mémoire pour ne lire que les pages utiles (~4 Mo au lieu de 30).
+projeté en mémoire pour ne lire que les pages utiles — environ 4 Mo au lieu de 30.
 
 L'affichage est progressif : l'aperçu léger paraît presque immédiatement, la
 pleine résolution le remplace dès qu'elle est décodée. L'interface ne bloque
 jamais, même depuis une carte mémoire.
 
 Formats gérés : CR3 et CR2 (Canon), et les RAW à conteneur TIFF — ARW, NEF,
-DNG, ORF, RW2… Le CR3 passe par son conteneur ISO BMFF.
+DNG, ORF, RW2… Les CR3 passent par leur conteneur ISO BMFF, les autres par
+leurs répertoires TIFF.
+
+## Le collimateur autofocus
+
+Au long télé, le sujet occupe une petite part du cadre. Arriver au zoom 100 %
+au centre de l'image obligerait à aller le chercher à la main sur chaque photo
+d'une rafale.
+
+Le boîtier a déjà noté où il a fait la mise au point. L'appli lit ces zones et
+**amène le zoom directement dessus**. Changer de photo en restant agrandi recale
+le cadrage sur le sujet de la nouvelle : sur une rafale il se déplace, et un
+cadrage figé le perdrait de vue.
+
+Les zones sont dessinées en crochets d'angle, verts quand le boîtier signale
+qu'elles ont accroché.
+
+> Ce repère indique où le boîtier a **visé**, pas si la photo est **nette**.
+> À 600 mm, l'œil peut être pile sous le collimateur et l'image floue de bougé.
+> Le collimateur a par ailleurs une taille fixe — environ 3,7 % de la largeur —
+> donc plusieurs fois celle d'un œil sur un sujet lointain. C'est un point de
+> départ pour le regard, pas un verdict.
+
+Lecture faite sans dépendance externe, depuis les notes constructeur du fichier.
+Les valeurs concordent avec celles d'exiftool sur l'ensemble des photos d'essai.
 
 ## Raccourcis
 
@@ -39,8 +65,9 @@ DNG, ORF, RW2… Le CR3 passe par son conteneur ISO BMFF.
 | `X` `↓` `⌫` | Écarter et avancer |
 | `→` `Espace` | Suivante sans juger |
 | `←` | Précédente |
-| `Z` | Zoom 100 % — un pixel d'image par pixel d'écran |
+| `Z` | Zoom 100 % sur le collimateur — un pixel d'image par pixel d'écran |
 | `0` | Ajuster à l'écran |
+| `A` | Afficher ou masquer le collimateur |
 | molette / glisser | Zoom progressif / déplacement |
 | double-clic | Zoom 100 % sur le point visé |
 | `U` `⌘Z` | Annuler le dernier verdict |
@@ -71,17 +98,31 @@ volontairement la seule étape destructive, et elle vous appartient.
 > copie suivie d'une suppression — plus lent et plus risqué. Copiez d'abord sur
 > le disque.
 
-## Développement
+## Limites connues
 
-Prérequis : Rust et Node (uniquement pour construire, pas pour utiliser).
+- **HDR-PQ** : dans ce mode, Canon écrit l'aperçu pleine résolution en HEIF et
+  non en JPEG. Il n'est alors pas trouvé, et le zoom 100 % retombe sur l'aperçu
+  1620×1080 — donc flou à fort grossissement.
+- **Autofocus multi-zones** : le code affiche toutes les zones actives, mais n'a
+  été confronté qu'à des fichiers n'en déclarant qu'une.
+- Un boîtier qui n'embarque pas de JPEG pleine résolution reste triable, mais son
+  zoom 100 % sera limité à la résolution de l'aperçu disponible.
+- L'application n'est pas signée par un compte développeur Apple.
+
+## Construire
+
+Prérequis : Rust et Node — pour construire seulement, pas pour utiliser.
 
 ```sh
 npm install
 npm run app       # lance en mode développement
-npm run bundle    # produit RawTriage.app + le .dmg
+npm run bundle    # produit RawTriage.app et le .dmg
 ```
 
 Le paquet se trouve dans `src-tauri/target/release/bundle/`.
+
+On peut aussi ouvrir un dossier directement au lancement, en le passant en
+argument ou via la variable `RAW_TRIAGE_FOLDER`.
 
 ## Installer sur un autre Mac
 
@@ -89,8 +130,8 @@ Copiez le `.dmg`, glissez l'appli dans Applications. Aucune dépendance à
 installer : le binaire est natif et l'interface utilise le moteur de rendu de
 macOS.
 
-L'appli n'étant pas signée par un compte développeur Apple, macOS la bloque au
-premier lancement. Une fois pour toutes :
+L'application n'étant pas signée, macOS la bloque au premier lancement. Une fois
+pour toutes :
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/RawTriage.app
@@ -102,6 +143,11 @@ xattr -dr com.apple.quarantine /Applications/RawTriage.app
 src/                  interface (TypeScript, sans framework)
 src-tauri/src/
   extract.rs          repérage des aperçus JPEG dans les RAW (BMFF + TIFF)
+  afpoint.rs          lecture du collimateur autofocus
   session.rs          état du tri, déplacements réversibles
   lib.rs              commandes et service des images
 ```
+
+## Licence
+
+MIT.
