@@ -31,6 +31,22 @@ structures TIFF existent en deux exemplaires, dans le repérage des aperçus et
 dans la lecture du collimateur. Un troisième usage justifie de mettre ce socle
 en commun d'abord, puis d'écrire au-dessus un seul module de métadonnées.
 
+**Ce qu'il faut mettre en commun, et rien de plus** : les lectures primitives,
+le parcours des en-têtes de boîtes, et une marche générique dans les répertoires
+TIFF. Pas un moteur unifié : les trois usages divergent — l'un collecte toutes
+les images où qu'elles soient, l'autre vise une boîte connue, le troisième
+cherchera des étiquettes précises. Si la mise en commun devient plus grosse que
+le module qu'elle prépare, c'est qu'elle est allée trop loin.
+
+**Écrire les tests avant de déplacer le code.** Les huit tests existants ne
+couvrent que les déplacements de fichiers : le repérage des aperçus et la
+lecture du collimateur n'en ont aucun, et ce sont eux qu'on va remanier. Les
+prendre pour contrat de non-régression ne protégerait donc rien de ce qui bouge.
+Les photos d'essai pèsent trop lourd pour servir de référence versionnée ; la
+voie est de fabriquer dans le test un conteneur minimal — en-tête de type,
+piste, tables de position et de taille — portant une petite image, et d'y
+vérifier ce qui est retrouvé.
+
 **Deux blocs à lire, pas un.** Vérifié sur les fichiers d'essai :
 
 | Bloc | Ce qu'il porte | Pour quoi |
@@ -38,10 +54,21 @@ en commun d'abord, puis d'écrire au-dessus un seul module de métadonnées.
 | `CMT1` | orientation, marque, modèle | export |
 | `CMT2` | date et fraction de seconde, vitesse, ouverture, sensibilité, focale, correction | tri, rafales, affichage |
 | `CMT3` | collimateur autofocus | déjà lu |
+| `CMT4` | position | export plaçable sur une carte |
 
-L'orientation vit dans `CMT1`, pas dans `CMT2` : un module qui ne viserait que
-le second exporterait des photos verticales couchées — le défaut même qu'on veut
-éviter.
+Deux pièges, tous deux vérifiés sur les fichiers d'essai, et tous deux menant au
+même genre de défaut silencieux à l'export :
+
+- L'orientation vit dans `CMT1`, pas dans `CMT2`. S'en tenir au second
+  exporterait des photos verticales couchées.
+- La position vit dans `CMT4`, un bloc **déjà présent** dans les fichiers, ne
+  portant pour l'instant que le numéro de version de la norme puisque le
+  géomarquage était inactif. Une fois celui-ci activé, les coordonnées s'y
+  écriront : ne lire que `CMT1` et `CMT2` produirait des photos que rien ne
+  permettrait de situer.
+
+Tous les champs sont à traiter comme facultatifs : un fichier sans position, ou
+sans fraction de seconde, ne doit rien interrompre.
 
 **Garder ce qui a été lu.** Chaque affichage rouvre aujourd'hui le fichier et
 refait l'analyse, trois à quatre fois par photo. C'était sans conséquence tant
@@ -55,9 +82,17 @@ fichier sur disque interne, mais sur un disque externe au camp la latence
 domine : trois mille ouvertures peuvent demander plusieurs secondes. Le
 recensement se parallélise sans difficulté, chaque fichier étant indépendant.
 
-Entre paralléliser et afficher avant d'avoir trié, préférer paralléliser : voir
-l'ordre des photos se réorganiser en cours de tri serait plus déroutant que
-d'attendre une seconde à l'ouverture.
+Entre paralléliser et afficher avant d'avoir trié, il faut paralléliser, et la
+raison est plus forte qu'une question de confort : **toute l'interface désigne
+les photos par leur rang** — la demande d'image, le verdict, le collimateur.
+Réordonner la liste pendant qu'un verdict ou une requête d'image est en cours,
+c'est appliquer une décision au mauvais fichier. Le recensement doit donc rendre
+une liste déjà figée.
+
+Cette contrainte dépasse le recensement : les points 3 et 5 proposent des vues
+groupées par rafale ou réduites aux sélections, c'est-à-dire réordonnées ou
+filtrées. **Les désigner par un identifiant stable plutôt que par un rang est un
+préalable à ces deux points**, faute de quoi le même défaut réapparaîtra là.
 
 ### 1. Classer par date de prise de vue, non par nom de fichier
 
