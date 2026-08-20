@@ -135,7 +135,37 @@ button:hover { background: rgba(255, 255, 255, 0.12); }
 .bar.bottom > * { pointer-events: auto; }
 .stage.idle .bar { opacity: 0; }
 
+/* Le dossier ouvert : discret, mais toujours là — sans lui on ne sait pas sur
+   quoi on travaille. */
+.folder {
+  max-width: 22ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dim);
+}
+.folder::after {
+  content: "/";
+  padding-left: 6px;
+  opacity: 0.5;
+}
 .name { font-weight: 500; font-variant-numeric: tabular-nums; }
+
+/* Verdict déjà rendu sur la photo affichée. */
+.verdict {
+  padding: 2px 9px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 500;
+}
+.verdict.keep {
+  background: color-mix(in srgb, var(--keep) 22%, transparent);
+  color: var(--keep);
+}
+.verdict.reject {
+  background: color-mix(in srgb, var(--reject) 22%, transparent);
+  color: var(--reject);
+}
 .position { color: var(--dim); font-variant-numeric: tabular-nums; }
 .badge {
   margin-left: auto;

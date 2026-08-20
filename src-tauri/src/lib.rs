@@ -12,6 +12,7 @@ mod session;
 
 use session::{Session, Verdict};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::http::{Response, StatusCode};
 use tauri::{Manager, State};
@@ -19,11 +20,20 @@ use tauri::{Manager, State};
 #[derive(Default)]
 struct AppState {
     session: Mutex<Session>,
+    /// Numéro du dossier ouvert, renouvelé à chaque ouverture.
+    ///
+    /// Les URL d'images le portent : sans lui, le moteur de rendu resservirait
+    /// depuis son cache l'image d'un dossier précédent pour le même rang — on
+    /// jugerait alors une photo qui n'est pas celle qu'on écarte.
+    epoch: AtomicU64,
 }
 
 #[derive(serde::Serialize)]
 struct Opened {
     root: String,
+    /// Nom du dossier, pour l'afficher sans encombrer.
+    folder: String,
+    epoch: u64,
     photos: Vec<session::Photo>,
     progress: session::Progress,
 }
@@ -36,6 +46,12 @@ fn open_folder(state: State<'_, AppState>, path: String) -> Result<Opened, Strin
 
     let response = Opened {
         root: opened.root().display().to_string(),
+        folder: opened
+            .root()
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| opened.root().display().to_string()),
+        epoch: state.epoch.fetch_add(1, Ordering::Relaxed) + 1,
         photos: opened.photos(),
         progress: opened.progress(),
     };
@@ -168,15 +184,24 @@ fn error(status: StatusCode, message: &str) -> Response<Vec<u8>> {
         .unwrap()
 }
 
-/// Sert un aperçu à partir de l'URL `raw://localhost/<niveau>/<index>`.
+/// Sert un aperçu à partir de l'URL `raw://localhost/<epoch>/<niveau>/<index>`.
 fn serve(app: &tauri::AppHandle, uri_path: &str) -> Response<Vec<u8>> {
     let mut parts = uri_path.trim_start_matches('/').split('/');
+    let Some(epoch) = parts.next().and_then(|e| e.parse::<u64>().ok()) else {
+        return error(StatusCode::BAD_REQUEST, "session invalide");
+    };
     let Some(level) = parts.next().and_then(Level::parse) else {
         return error(StatusCode::BAD_REQUEST, "niveau inconnu");
     };
     let Some(index) = parts.next().and_then(|i| i.parse::<usize>().ok()) else {
         return error(StatusCode::BAD_REQUEST, "index invalide");
     };
+
+    // Une requête émise pour un dossier précédent ne doit rien renvoyer :
+    // son rang ne désigne plus la même photo.
+    if epoch != app.state::<AppState>().epoch.load(Ordering::Relaxed) {
+        return error(StatusCode::GONE, "dossier refermé");
+    }
 
     // Le verrou n'est tenu que le temps de relever le chemin : la lecture du
     // fichier, elle, ne doit pas bloquer les verdicts.

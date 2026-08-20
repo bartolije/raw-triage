@@ -28,6 +28,8 @@ interface Progress {
 
 interface Opened {
   root: string;
+  folder: string;
+  epoch: number;
   photos: Photo[];
   progress: Progress;
 }
@@ -68,11 +70,16 @@ const flash = el<HTMLElement>("flash");
 const toast = el<HTMLElement>("toast");
 const shortcuts = el<HTMLElement>("shortcuts");
 const afLayer = el<HTMLElement>("afLayer");
+const folderLabel = el<HTMLElement>("folder");
+const verdictBadge = el<HTMLElement>("verdictBadge");
 
 // --- État -------------------------------------------------------------------
 
 let photos: Photo[] = [];
 let current = 0;
+/** Numéro du dossier ouvert, porté par les URL d'images pour que le moteur de
+ *  rendu ne resserve pas celles du dossier précédent au même rang. */
+let epoch = 0;
 
 /** Facteur appliqué par-dessus l'ajustement à l'écran. 1 = image ajustée. */
 let zoom = 1;
@@ -121,6 +128,9 @@ async function openFolder(path: string) {
       return;
     }
     photos = opened.photos;
+    epoch = opened.epoch;
+    folderLabel.textContent = opened.folder;
+    folderLabel.title = opened.root;
     warm.screen.clear();
     warm.full.clear();
     welcome.hidden = true;
@@ -137,7 +147,8 @@ async function openFolder(path: string) {
 
 // --- Affichage --------------------------------------------------------------
 
-const url = (level: Level, index: number) => `raw://localhost/${level}/${index}`;
+const url = (level: Level, index: number) =>
+  `raw://localhost/${epoch}/${level}/${index}`;
 
 // L'aperçu léger renseigne les dimensions dès son arrivée, tant que la pleine
 // résolution ne l'a pas fait pour cette photo.
@@ -157,6 +168,7 @@ function show(index: number) {
   const photo = photos[current];
   nameLabel.textContent = photo.name;
   positionLabel.textContent = `${current + 1} / ${photos.length}`;
+  paintVerdict();
 
   // L'aperçu léger d'abord : il s'affiche presque immédiatement.
   fullLayer.classList.remove("ready");
@@ -195,6 +207,21 @@ function show(index: number) {
   });
 
   preloadAround(current);
+}
+
+/** Rappelle le verdict déjà rendu sur la photo affichée.
+ *
+ *  Sans ce repère, revenir en arrière ne dit pas si la photo a déjà été jugée.
+ */
+function paintVerdict() {
+  const verdict = photos[current]?.verdict ?? "pending";
+  if (verdict === "pending") {
+    verdictBadge.hidden = true;
+    return;
+  }
+  verdictBadge.hidden = false;
+  verdictBadge.className = `verdict ${verdict}`;
+  verdictBadge.textContent = verdict === "keep" ? "gardée" : "écartée";
 }
 
 /** Place les cadres du collimateur sur l'image affichée. */
@@ -437,6 +464,7 @@ async function decide(keep: boolean) {
 
   photo.verdict = keep ? "keep" : "reject";
   advance();
+  if (current === index) paintVerdict(); // resté sur place : rafraîchir
 
   try {
     const progress = await invoke<Progress>("decide", { index, keep });
@@ -447,12 +475,30 @@ async function decide(keep: boolean) {
   }
 }
 
-/** Passe à la photo suivante encore à juger, sinon simplement à la suivante. */
+/** Passe à la photo suivante encore à juger.
+ *
+ *  Arrivé au bout, on reprend depuis le début : les photos passées sans verdict
+ *  resteraient sinon inaccessibles, alors que le compteur continue de les
+ *  annoncer.
+ */
 function advance() {
-  const nextPending = photos.findIndex((p, i) => i > current && p.verdict === "pending");
-  if (nextPending !== -1) return show(nextPending);
-  if (current < photos.length - 1) return show(current + 1);
-  notify("Fin du dossier");
+  const after = photos.findIndex((p, i) => i > current && p.verdict === "pending");
+  if (after !== -1) return show(after);
+
+  const fromStart = photos.findIndex((p) => p.verdict === "pending");
+  if (fromStart !== -1) {
+    notify("Retour aux photos laissées de côté");
+    return show(fromStart);
+  }
+  notify("Toutes les photos sont jugées");
+}
+
+/** Saute à la prochaine photo non jugée, sans rien décider. */
+function gotoPending() {
+  const after = photos.findIndex((p, i) => i > current && p.verdict === "pending");
+  const target = after !== -1 ? after : photos.findIndex((p) => p.verdict === "pending");
+  if (target === -1) return notify("Toutes les photos sont jugées");
+  show(target);
 }
 
 async function undoLast() {
@@ -557,6 +603,11 @@ window.addEventListener("keydown", (event) => {
     case "a":
     case "A":
       toggleAf();
+      break;
+    case "n":
+    case "N":
+      event.preventDefault();
+      gotoPending();
       break;
     case "u":
     case "U":
