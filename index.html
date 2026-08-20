@@ -50,6 +50,7 @@
       <footer id="bottombar" class="bar bottom">
         <div class="counts">
           <span class="count keep"><b id="keptCount">0</b> gardées</span>
+          <span class="count pick"><b id="pickCount">0</b> retenues</span>
           <span class="count reject"><b id="rejectCount">0</b> écartées</span>
           <span class="count pending"><b id="pendingCount">0</b> à voir</span>
         </div>
@@ -70,11 +71,13 @@
         <dt><b id="sumRejected">0</b></dt><dd>écartées, déplacées dans <code>_rejet/</code></dd>
       </dl>
       <p class="note" id="sumWhere"></p>
+      <p class="note" id="sumPicked" hidden></p>
       <p class="note">
         Rien n'a été supprimé. Les gardées n'ont pas bougé : le dossier ne
         contient plus qu'elles, prêtes à passer dans DxO PureRAW. Quand vous
         êtes sûr, supprimez <code>_rejet/</code> à la main.
       </p>
+      <button id="sumGroup" class="primary" hidden></button>
       <button id="sumReveal" class="primary">Ouvrir dans le Finder</button>
       <button id="sumClose" class="ghost">Fermer</button>
     </aside>
@@ -85,6 +88,7 @@
       <dl>
         <dt><kbd>K</kbd> <kbd>↑</kbd></dt><dd>Garder et avancer</dd>
         <dt><kbd>X</kbd> <kbd>↓</kbd></dt><dd>Écarter et avancer</dd>
+        <dt><kbd>P</kbd></dt><dd>Retenir pour publication (implique « garder »)</dd>
         <dt><kbd>→</kbd> <kbd>Espace</kbd></dt><dd>Suivante sans juger</dd>
         <dt><kbd>←</kbd></dt><dd>Précédente</dd>
         <dt><kbd>N</kbd></dt><dd>Prochaine photo non jugée</dd>

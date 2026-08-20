@@ -12,7 +12,7 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
-type Verdict = "pending" | "keep" | "reject";
+type Verdict = "pending" | "keep" | "pick" | "reject";
 
 /** Ce que le boîtier a consigné, déjà mis en forme par le backend.
  *
@@ -55,8 +55,14 @@ interface KeptOnly {
 interface Progress {
   total: number;
   kept: number;
+  picked: number;
   rejected: number;
   pending: number;
+}
+
+interface Grouped {
+  moved: number[];
+  progress: Progress;
 }
 
 interface Opened {
@@ -96,6 +102,7 @@ const positionLabel = el<HTMLElement>("position");
 const zoomLabel = el<HTMLElement>("zoomLabel");
 const qualityLabel = el<HTMLElement>("quality");
 const keptCount = el<HTMLElement>("keptCount");
+const pickCount = el<HTMLElement>("pickCount");
 const rejectCount = el<HTMLElement>("rejectCount");
 const pendingCount = el<HTMLElement>("pendingCount");
 const progressBar = el<HTMLElement>("progressBar");
@@ -129,7 +136,7 @@ let root = "";
 /** Évite de rouvrir le récapitulatif à chaque retour sur une photo jugée. */
 let summaryShown = false;
 /** Dernier décompte reçu, pour rappeler le bilan sans réinterroger. */
-let lastProgress: Progress = { total: 0, kept: 0, rejected: 0, pending: 0 };
+let lastProgress: Progress = { total: 0, kept: 0, picked: 0, rejected: 0, pending: 0 };
 
 /** Facteur appliqué par-dessus l'ajustement à l'écran. 1 = image ajustée. */
 let zoom = 1;
@@ -288,7 +295,8 @@ function paintVerdict() {
   }
   verdictBadge.hidden = false;
   verdictBadge.className = `verdict ${verdict}`;
-  verdictBadge.textContent = verdict === "keep" ? "gardée" : "écartée";
+  verdictBadge.textContent =
+    verdict === "keep" ? "gardée" : verdict === "pick" ? "retenue" : "écartée";
 }
 
 /** Situe la photo dans sa salve.
@@ -334,7 +342,7 @@ async function keepOnly() {
   if (!photo) return;
   if (photo.burst.size <= 1) {
     // Rien à écarter : le geste se ramène à un verdict ordinaire.
-    return decide(true);
+    return decide("keep");
   }
 
   const index = current;
@@ -621,25 +629,26 @@ canvas.addEventListener("dblclick", (event) => {
 
 // --- Verdicts ---------------------------------------------------------------
 
-async function decide(keep: boolean) {
+async function decide(verdict: Exclude<Verdict, "pending">) {
   if (photos.length === 0) return;
   const index = current;
   const photo = photos[index];
+  const ancien = photo.verdict;
 
   flash.className = "flash";
   // Forcer un nouveau cycle pour que l'animation se rejoue à l'identique.
   void flash.offsetWidth;
-  flash.classList.add(keep ? "keep" : "reject");
+  flash.classList.add(verdict);
 
-  photo.verdict = keep ? "keep" : "reject";
+  photo.verdict = verdict;
   advance();
   if (current === index) paintVerdict(); // resté sur place : rafraîchir
 
   try {
-    const progress = await invoke<Progress>("decide", { index, keep });
+    const progress = await invoke<Progress>("decide", { index, verdict });
     applyProgress(progress);
   } catch (error) {
-    photo.verdict = "pending";
+    photo.verdict = ancien;
     notify(String(error));
   }
 }
@@ -694,12 +703,38 @@ function showSummary(progress: Progress) {
   el<HTMLElement>("sumKept").textContent = String(progress.kept);
   el<HTMLElement>("sumRejected").textContent = String(progress.rejected);
   el<HTMLElement>("sumWhere").textContent = `Dossier : ${root}`;
+
+  // Les retenues ne sont rassemblées que sur décision : c'est le seul geste du
+  // bilan qui touche aux fichiers.
+  const aRassembler = progress.picked > 0;
+  const note = el<HTMLElement>("sumPicked");
+  const bouton = el<HTMLButtonElement>("sumGroup");
+  note.hidden = !aRassembler;
+  bouton.hidden = !aRassembler;
+  if (aRassembler) {
+    note.textContent = `${progress.picked} photo(s) retenue(s) pour publication, encore parmi les autres.`;
+    bouton.textContent = `Rassembler les ${progress.picked} retenues`;
+  }
   summary.hidden = false;
+}
+
+/** Déplace les retenues dans leur sous-dossier, prêtes à passer au développement. */
+async function groupSelection() {
+  try {
+    const result = await invoke<Grouped>("group_selection");
+    for (const rang of result.moved) photos[rang].verdict = "pick";
+    applyProgress(result.progress);
+    notify(`${result.moved.length} photo(s) rassemblée(s) dans _selection/`);
+    showSummary(result.progress);
+  } catch (error) {
+    notify(String(error));
+  }
 }
 
 function applyProgress(progress: Progress) {
   lastProgress = progress;
   keptCount.textContent = String(progress.kept);
+  pickCount.textContent = String(progress.picked);
   rejectCount.textContent = String(progress.rejected);
   pendingCount.textContent = String(progress.pending);
   const done = progress.total - progress.pending;
@@ -770,7 +805,7 @@ window.addEventListener("keydown", (event) => {
     case "K":
     case "ArrowUp":
       event.preventDefault();
-      void decide(true);
+      void decide("keep");
       break;
     case "x":
     case "X":
@@ -778,7 +813,7 @@ window.addEventListener("keydown", (event) => {
     case "Delete":
     case "Backspace":
       event.preventDefault();
-      void decide(false);
+      void decide("reject");
       break;
     case "ArrowRight":
     case " ":
@@ -802,6 +837,11 @@ window.addEventListener("keydown", (event) => {
     case "a":
     case "A":
       toggleAf();
+      break;
+    case "p":
+    case "P":
+      event.preventDefault();
+      void decide("pick");
       break;
     case "i":
     case "I":
@@ -873,6 +913,7 @@ el<HTMLButtonElement>("help").addEventListener("click", toggleHelp);
 el<HTMLButtonElement>("closeHelp").addEventListener("click", toggleHelp);
 el<HTMLButtonElement>("sumClose").addEventListener("click", () => (summary.hidden = true));
 el<HTMLButtonElement>("sumReveal").addEventListener("click", () => void revealKept());
+el<HTMLButtonElement>("sumGroup").addEventListener("click", () => void groupSelection());
 
 // Un dossier fourni au lancement ouvre le tri sans passer par le sélecteur.
 void invoke<string | null>("initial_folder").then((folder) => {

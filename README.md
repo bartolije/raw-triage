@@ -101,6 +101,7 @@ Les valeurs concordent avec celles d'exiftool sur l'ensemble des photos d'essai.
 |---|---|
 | `K` `↑` | Garder et avancer |
 | `X` `↓` `⌫` | Écarter et avancer |
+| `P` | Retenir pour publication |
 | `→` `Espace` | Suivante sans juger |
 | `←` | Précédente |
 | `Z` | Zoom 100 % sur le collimateur — un pixel d'image par pixel d'écran |
@@ -122,11 +123,27 @@ Les valeurs concordent avec celles d'exiftool sur l'ensemble des photos d'essai.
 Le niveau de zoom **persiste d'une photo à l'autre** : c'est ce qui permet de
 comparer la netteté sur une rafale sans re-zoomer à chaque image.
 
+## Retenir pour publication
+
+Garder n'est pas choisir. Sur une journée de deux mille photos, il en reste
+quelques centaines après le tri — y retrouver le soir les dix ou quinze à
+publier serait un second tri.
+
+`P` retient donc une photo au passage, au moment où on la voit. Une retenue est
+une gardée : c'est un choix parmi elles, pas un verdict concurrent. Rien ne
+bouge pendant le tri.
+
+À la fin, le bilan propose de rassembler les retenues dans `_selection/`. Ce
+dossier se glisse directement dans un logiciel de développement, sans avoir à
+retrouver quoi que ce soit.
+
 ## Ce que fait le tri sur le disque
 
 Rien n'est supprimé.
 
 - **Garder** ne déplace rien. La photo reste où elle est.
+- **Retenir** ne déplace rien non plus, jusqu'au rassemblement demandé depuis
+  le bilan, qui range les retenues dans `_selection/` avec leurs compagnons.
 - **Écarter** déplace le fichier dans `_rejet/`, créé à côté des photos. Sur un
   même volume c'est un renommage : instantané quelle que soit la taille du RAW.
 - Les **fichiers compagnons** suivent : `.xmp`, `.dop` (DxO), JPEG jumeau.

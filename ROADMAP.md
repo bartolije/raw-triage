@@ -23,9 +23,11 @@ R6 Mark II. Les autres sont des intentions, pas des certitudes.
   vue — ce que le réglage ci-dessus rend maintenant exact. Rien à faire sur le
   terrain, la même information au retour.
 
-> **État au 20 août 2026** : le socle, le classement chronologique, l'affichage
-> des réglages et le groupement par salves sont en place. Reste la sélection,
-> qui suppose d'abord de désigner les photos autrement que par leur rang.
+> **État au 20 août 2026** : tout le premier rang est en place — socle,
+> classement chronologique, réglages affichés, salves, sélection. L'application
+> a été éprouvée sur deux mille photos : le recensement y prend moins d'une
+> centaine de millisecondes. Reste, du même volume, le seul point faible relevé :
+> la fenêtre se fige pendant ce recensement, ce qui se verra sur un disque lent.
 
 ## Tier 1 — avant le départ
 
@@ -174,15 +176,21 @@ Les valeurs viennent du socle du point 0. Une fois celui-ci en place, il ne
 reste que les étiquettes à lire et l'affichage à écrire : peu de code, beaucoup
 de valeur.
 
-### 5. Un troisième état : la sélection
+### 5. Un troisième état : la sélection — FAIT
 
 Garder n'est pas choisir. Le soir : garder pour l'archive, sélectionner les deux
 ou trois images du jour, puis une revue des seules sélections.
 
-**À sacrifier en premier si le temps manque.** Un tri réel a retenu trois photos
-sur vingt-et-une, soit moins de quinze pour cent. À ce rythme, une journée de
-trois cents photos en laisse une quarantaine : y retrouver les deux ou trois à
-publier reste un second passage rapide, que ce point ne fait qu'abréger.
+**Justifié par le volume réel, contrairement à ce qu'on avait d'abord estimé.**
+Une journée compte deux mille photos, non trois cents : à quinze pour cent de
+conservation, il en reste près de trois cents, où retrouver les dix ou quinze à
+publier serait un second tri. Le choix doit de surcroît se faire avant le
+développement, qui demande une dizaine de secondes par image — personne ne le
+lance sur trois cents photos au bivouac.
+
+Retenu sans vue filtrée, donc sans avoir à désigner les photos autrement que
+par leur rang : `P` marque, et le bilan de fin propose de rassembler les
+retenues dans un sous-dossier, exactement comme les écartées.
 
 ## Tier 2 — si le temps le permet
 

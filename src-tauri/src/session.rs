@@ -34,6 +34,12 @@ const SEUIL_RAFALE: i64 = 100;
 /// Sous-dossier où atterrissent les photos écartées.
 pub const REJECT_DIR: &str = "_rejet";
 
+/// Sous-dossier où les photos retenues pour publication sont rassemblées.
+///
+/// Elles n'y vont qu'à la demande, une fois le tri fini : pendant le tri, une
+/// sélection ne bouge pas plus qu'une photo gardée.
+pub const SELECTION_DIR: &str = "_selection";
+
 /// Journal des verdicts, qui permet de reprendre un tri interrompu.
 ///
 /// Une ligne par décision, ajoutée à la fin. Réécrire l'état complet à chaque
@@ -69,6 +75,11 @@ pub enum Verdict {
     #[default]
     Pending,
     Keep,
+    /// Retenue pour publication.
+    ///
+    /// Une sélection est gardée — c'est un choix parmi les gardées, pas un
+    /// verdict concurrent. Elle reste sur place jusqu'au regroupement final.
+    Pick,
     Reject,
 }
 
@@ -165,6 +176,7 @@ struct Applied {
 pub struct Progress {
     pub total: usize,
     pub kept: usize,
+    pub picked: usize,
     pub rejected: usize,
     pub pending: usize,
 }
@@ -301,8 +313,8 @@ impl Session {
                 continue;
             };
             // Un « rejet » mémorisé désigne un fichier déjà déplacé, donc
-            // absent de ce dossier : seul « gardé » a du sens ici.
-            if decision.verdict != Verdict::Keep {
+            // absent de ce dossier : seuls « gardé » et « retenu » ont du sens.
+            if !matches!(decision.verdict, Verdict::Keep | Verdict::Pick) {
                 continue;
             }
             // Une taille qui ne concorde pas trahit un homonyme venu d'une
@@ -311,7 +323,7 @@ impl Session {
             if decision.bytes.is_some_and(|bytes| bytes != entry.bytes) {
                 continue;
             }
-            entry.verdict = Verdict::Keep;
+            entry.verdict = decision.verdict;
         }
         self.compact_journal(&latest);
     }
@@ -391,13 +403,46 @@ impl Session {
 
     pub fn progress(&self) -> Progress {
         let kept = self.count(Verdict::Keep);
+        let picked = self.count(Verdict::Pick);
         let rejected = self.count(Verdict::Reject);
         Progress {
             total: self.entries.len(),
             kept,
+            picked,
             rejected,
-            pending: self.entries.len() - kept - rejected,
+            pending: self.entries.len() - kept - picked - rejected,
         }
+    }
+
+    /// Rassemble les photos retenues pour publication dans leur sous-dossier.
+    ///
+    /// Renvoie leurs rangs. Comme pour un rejet, les fichiers compagnons
+    /// suivent, et tout se défait d'une seule annulation.
+    pub fn group_selection(&mut self) -> std::io::Result<Vec<usize>> {
+        let choisies: Vec<usize> = (0..self.entries.len())
+            .filter(|&i| self.entries[i].verdict == Verdict::Pick)
+            .collect();
+        if choisies.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let cible = self.root.join(SELECTION_DIR);
+        std::fs::create_dir_all(&cible)?;
+
+        let geste = self.prochain_geste();
+        let mut rassemblees = Vec::new();
+        for index in choisies {
+            let moves = self.relocate(index, &cible)?;
+            self.history.push(Applied {
+                geste,
+                index,
+                // Le verdict ne change pas : seule la place du fichier bouge.
+                previous: Verdict::Pick,
+                moves,
+            });
+            rassemblees.push(index);
+        }
+        Ok(rassemblees)
     }
 
     fn count(&self, verdict: Verdict) -> usize {
@@ -814,6 +859,72 @@ mod tests {
     }
 
     #[test]
+    fn une_selection_ne_deplace_rien_pendant_le_tri() {
+        let box_ = Sandbox::new();
+        let raw = box_.touch("A.CR3");
+
+        let mut session = Session::open(&box_.0).expect("ouverture");
+        session.decide(0, Verdict::Pick).expect("retenir");
+
+        assert!(raw.exists(), "une sélection reste sur place");
+        assert!(!box_.0.join(SELECTION_DIR).exists(), "rien à créer avant la fin");
+        let avancement = session.progress();
+        assert_eq!(avancement.picked, 1);
+        assert_eq!(avancement.pending, 0);
+    }
+
+    #[test]
+    fn le_regroupement_rassemble_les_selections_et_leurs_compagnons() {
+        let box_ = Sandbox::new();
+        box_.touch("A.CR3");
+        box_.touch("A.JPG");
+        box_.touch("B.CR3");
+
+        let mut session = Session::open(&box_.0).expect("ouverture");
+        // A et B se distinguent par leur verdict, pas par leur place.
+        session.decide(0, Verdict::Pick).expect("retenir A");
+        session.decide(1, Verdict::Keep).expect("garder B");
+        let rassemblees = session.group_selection().expect("regroupement");
+
+        assert_eq!(rassemblees, vec![0]);
+        let cible = box_.0.join(SELECTION_DIR);
+        assert!(cible.join("A.CR3").exists());
+        assert!(cible.join("A.JPG").exists(), "le JPEG jumeau suit");
+        assert!(box_.0.join("B.CR3").exists(), "une gardée ne bouge pas");
+    }
+
+    #[test]
+    fn une_selection_est_retrouvee_a_la_reouverture() {
+        let box_ = Sandbox::new();
+        box_.touch("A.CR3");
+
+        let mut session = Session::open(&box_.0).expect("ouverture");
+        session.decide(0, Verdict::Pick).expect("retenir");
+        drop(session);
+
+        let rouverte = Session::open(&box_.0).expect("réouverture");
+        assert_eq!(rouverte.photos()[0].verdict, Verdict::Pick);
+    }
+
+    #[test]
+    fn le_regroupement_se_defait_dune_seule_annulation() {
+        let box_ = Sandbox::new();
+        box_.touch("A.CR3");
+        box_.touch("B.CR3");
+
+        let mut session = Session::open(&box_.0).expect("ouverture");
+        session.decide(0, Verdict::Pick).expect("retenir A");
+        session.decide(1, Verdict::Pick).expect("retenir B");
+        session.group_selection().expect("regroupement");
+        session.undo().expect("annulation");
+
+        for nom in ["A.CR3", "B.CR3"] {
+            assert!(box_.0.join(nom).exists(), "{nom} doit être revenu");
+        }
+        assert_eq!(session.progress().picked, 2, "les verdicts sont conservés");
+    }
+
+    #[test]
     fn des_prises_rapprochees_forment_une_rafale() {
         let box_ = Sandbox::new();
         photo_datee(&box_, "A.CR3", "2026:08:20 13:00:00", "00");
@@ -1199,5 +1310,41 @@ mod tests {
             "l'homonyme déjà présent doit être intact"
         );
         assert!(rejected.join("A-1.CR3").exists(), "le nouveau doit être numéroté");
+    }
+}
+
+#[cfg(test)]
+mod charge {
+    use super::*;
+
+    /// Mesure du recensement sur un volume réel. Lancée à la demande.
+    #[test]
+    #[ignore]
+    fn mesurer_le_recensement() {
+        let Ok(chemin) = std::env::var("RAW_TRIAGE_DOSSIER") else {
+            return;
+        };
+        let depart = std::time::Instant::now();
+        let session = Session::open(Path::new(&chemin)).expect("ouverture");
+        let recensement = depart.elapsed();
+
+        let depart = std::time::Instant::now();
+        let photos = session.photos();
+        let copie = depart.elapsed();
+
+        let depart = std::time::Instant::now();
+        let json = serde_json::to_string(&photos).expect("sérialisation");
+        let serialisation = depart.elapsed();
+
+        let datees = photos.iter().filter(|p| p.shot.instant.is_some()).count();
+        let salves = photos.iter().map(|p| p.burst.id).max().map_or(0, |m| m + 1);
+
+        println!("photos recensées     : {}", photos.len());
+        println!("  dont datées        : {datees}");
+        println!("  salves             : {salves}");
+        println!("recensement          : {recensement:?}");
+        println!("copie de la liste    : {copie:?}");
+        println!("sérialisation        : {serialisation:?}");
+        println!("poids du JSON        : {} Ko", json.len() / 1024);
     }
 }

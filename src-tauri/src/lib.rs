@@ -75,15 +75,40 @@ fn open_folder(state: State<'_, AppState>, path: String) -> Result<Opened, Strin
     Ok(response)
 }
 
-/// Enregistre un verdict. `keep` laisse la photo en place, un rejet la déplace.
+/// Enregistre un verdict.
+///
+/// Garder et retenir laissent la photo en place ; seul un rejet la déplace.
 #[tauri::command]
-fn decide(state: State<'_, AppState>, index: usize, keep: bool) -> Result<session::Progress, String> {
+fn decide(
+    state: State<'_, AppState>,
+    index: usize,
+    verdict: Verdict,
+) -> Result<session::Progress, String> {
     let mut session = verrouiller(&state.session);
-    let verdict = if keep { Verdict::Keep } else { Verdict::Reject };
     session
         .decide(index, verdict)
         .map_err(|e| format!("Déplacement impossible : {e}"))?;
     Ok(session.progress())
+}
+
+#[derive(serde::Serialize)]
+struct Grouped {
+    /// Rangs des photos rassemblées.
+    moved: Vec<usize>,
+    progress: session::Progress,
+}
+
+/// Rassemble les photos retenues pour publication dans leur sous-dossier.
+#[tauri::command]
+fn group_selection(state: State<'_, AppState>) -> Result<Grouped, String> {
+    let mut session = verrouiller(&state.session);
+    let moved = session
+        .group_selection()
+        .map_err(|e| format!("Regroupement impossible : {e}"))?;
+    Ok(Grouped {
+        moved,
+        progress: session.progress(),
+    })
 }
 
 #[derive(serde::Serialize)]
@@ -297,6 +322,7 @@ pub fn run() {
             open_folder,
             decide,
             keep_only,
+            group_selection,
             undo,
             photo_path,
             initial_folder,
