@@ -57,29 +57,25 @@ fn decide(state: State<'_, AppState>, index: usize, keep: bool) -> Result<sessio
 #[derive(serde::Serialize)]
 struct Undone {
     index: Option<usize>,
+    /// Verdict rétabli sur cette photo.
+    verdict: Option<session::Verdict>,
     progress: session::Progress,
-    photos: Vec<session::Photo>,
 }
 
 /// Défait le dernier verdict et indique la photo à réafficher.
+///
+/// Seule la photo touchée est décrite : relire la liste entière ferait, sur
+/// plusieurs milliers d'images, un travail hors de proportion avec l'annulation
+/// d'un seul geste.
 #[tauri::command]
 fn undo(state: State<'_, AppState>) -> Undone {
     let mut session = state.session.lock().unwrap();
-    let index = session.undo();
+    let undone = session.undo();
     Undone {
-        index,
+        index: undone.map(|(index, _)| index),
+        verdict: undone.map(|(_, verdict)| verdict),
         progress: session.progress(),
-        photos: session.photos(),
     }
-}
-
-/// Ramène toutes les photos écartées dans le dossier de départ.
-#[tauri::command]
-fn restore_all(state: State<'_, AppState>) -> Result<usize, String> {
-    let mut session = state.session.lock().unwrap();
-    session
-        .restore_all()
-        .map_err(|e| format!("Restauration impossible : {e}"))
 }
 
 /// Chemin complet d'une photo, pour la révéler dans le Finder.
@@ -138,8 +134,6 @@ enum Level {
     Full,
     /// Un aperçu léger, affiché immédiatement en attendant le précédent.
     Screen,
-    /// Vignette du film strip.
-    Thumb,
 }
 
 impl Level {
@@ -147,7 +141,6 @@ impl Level {
         match name {
             "full" => Some(Level::Full),
             "screen" => Some(Level::Screen),
-            "thumb" => Some(Level::Thumb),
             _ => None,
         }
     }
@@ -156,7 +149,6 @@ impl Level {
     fn pick(&self, previews: &[extract::PreviewRef]) -> Option<extract::PreviewRef> {
         match self {
             Level::Full => previews.first().copied(),
-            Level::Thumb => previews.last().copied(),
             // Le plus grand aperçu qui reste léger à décoder ; à défaut, la
             // pleine résolution, qu'on affichera un peu plus tard.
             Level::Screen => previews
@@ -235,7 +227,6 @@ pub fn run() {
             open_folder,
             decide,
             undo,
-            restore_all,
             photo_path,
             initial_folder,
             af_points

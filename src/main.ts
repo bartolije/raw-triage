@@ -17,7 +17,6 @@ type Verdict = "pending" | "keep" | "reject";
 interface Photo {
   name: string;
   verdict: Verdict;
-  bytes: number;
 }
 
 interface Progress {
@@ -44,8 +43,8 @@ interface AfPoint {
 
 interface Undone {
   index: number | null;
+  verdict: Verdict | null;
   progress: Progress;
-  photos: Photo[];
 }
 
 // --- Éléments ---------------------------------------------------------------
@@ -80,6 +79,11 @@ let zoom = 1;
 let pan = { x: 0, y: 0 };
 /** Dimensions de l'image affichée, connues une fois chargée. */
 let natural = { w: 0, h: 0 };
+/** Photo qui a fourni ces dimensions. Sans ce repère, une image qui ne se
+ *  décode pas laisserait en place celles de la précédente, faussant le
+ *  placement du collimateur et le zoom au pixel. On ne les remet pas à zéro
+ *  pour autant : ce serait perdre le cadrage courant pendant le chargement. */
+let naturalFrom = -1;
 /** Distingue les chargements successifs : une image lente ne doit pas
  *  s'afficher après qu'on a déjà changé de photo. */
 let generation = 0;
@@ -88,9 +92,19 @@ let generation = 0;
 let afPoints: AfPoint[] = [];
 let showAf = true;
 
-/** Images retenues en vie pour que le WebView garde leur version décodée. */
-const warm = new Map<string, HTMLImageElement>();
-const WARM_LIMIT = 24;
+/** Images retenues en vie pour que le WebView garde leur version décodée.
+ *
+ *  Les deux niveaux sont comptés séparément : décodée, une pleine résolution
+ *  de 24 Mpx pèse près de 100 Mo contre 7 Mo pour un aperçu léger. Une file
+ *  unique laisserait une navigation rapide en accumuler assez pour peser
+ *  lourdement sur la mémoire. */
+const warm = {
+  screen: new Map<string, HTMLImageElement>(),
+  full: new Map<string, HTMLImageElement>(),
+};
+const WARM_LIMITS = { screen: 24, full: 5 } as const;
+
+type Level = "screen" | "full";
 
 // --- Ouverture d'un dossier -------------------------------------------------
 
@@ -107,7 +121,8 @@ async function openFolder(path: string) {
       return;
     }
     photos = opened.photos;
-    warm.clear();
+    warm.screen.clear();
+    warm.full.clear();
     welcome.hidden = true;
     stage.hidden = false;
     applyProgress(opened.progress);
@@ -122,8 +137,17 @@ async function openFolder(path: string) {
 
 // --- Affichage --------------------------------------------------------------
 
-const url = (level: "full" | "screen" | "thumb", index: number) =>
-  `raw://localhost/${level}/${index}`;
+const url = (level: Level, index: number) => `raw://localhost/${level}/${index}`;
+
+// L'aperçu léger renseigne les dimensions dès son arrivée, tant que la pleine
+// résolution ne l'a pas fait pour cette photo.
+screenLayer.addEventListener("load", () => {
+  if (naturalFrom === current || !screenLayer.naturalWidth) return;
+  natural = { w: screenLayer.naturalWidth, h: screenLayer.naturalHeight };
+  naturalFrom = current;
+  layoutAf();
+  applyTransform();
+});
 
 function show(index: number) {
   if (photos.length === 0) return;
@@ -150,6 +174,7 @@ function show(index: number) {
       fullLayer.classList.add("ready");
       qualityLabel.hidden = true;
       natural = { w: full.naturalWidth, h: full.naturalHeight };
+      naturalFrom = current;
       layoutAf();
       applyTransform();
     })
@@ -222,27 +247,40 @@ function centerOnAf() {
 
 /**
  * Prépare les photos voisines. L'aperçu léger est préchargé largement, la
- * pleine résolution seulement sur les deux suivantes : une image de 24 Mpx
- * décodée occupe près de 100 Mo, il ne faut pas en accumuler.
+ * pleine résolution sur un voisinage étroit : une image de 24 Mpx décodée
+ * occupe près de 100 Mo, il ne faut pas en accumuler.
+ *
+ * La précédente en fait partie : comparer deux images d'une rafale se fait en
+ * allant et venant entre elles, et il serait absurde de payer le décodage à
+ * chaque retour en arrière.
  */
 function preloadAround(index: number) {
   for (let offset = -3; offset <= 6; offset++) {
     const at = index + offset;
     if (at < 0 || at >= photos.length || offset === 0) continue;
-    retain(url("screen", at));
-    if (offset >= 1 && offset <= 2) retain(url("full", at));
+    retain("screen", url("screen", at));
+    if (offset >= -1 && offset <= 2) retain("full", url("full", at));
   }
 }
 
-function retain(src: string) {
-  if (warm.has(src)) return;
+function retain(level: Level, src: string) {
+  const held = warm[level];
+  if (held.has(src)) return;
+
   const image = new Image();
   image.src = src;
-  warm.set(src, image);
+  held.set(src, image);
+  // Poser la source ne fait que rapatrier les octets. Sans décodage explicite,
+  // la décompression — plus de cent millisecondes pour 24 Mpx — se paierait au
+  // moment d'afficher la photo, c'est-à-dire précisément ce qu'on veut éviter.
+  void image.decode().catch(() => {});
+
   // File d'attente simple : les entrées les plus anciennes sortent d'abord.
-  if (warm.size > WARM_LIMIT) {
-    const oldest = warm.keys().next().value;
-    if (oldest !== undefined) warm.delete(oldest);
+  // Les lâcher rend leur version décodée récupérable.
+  while (held.size > WARM_LIMITS[level]) {
+    const oldest = held.keys().next().value;
+    if (oldest === undefined) break;
+    held.delete(oldest);
   }
 }
 
@@ -423,7 +461,8 @@ async function undoLast() {
     notify("Rien à annuler");
     return;
   }
-  photos = result.photos;
+  // Seule la photo annulée a changé d'état.
+  if (result.verdict) photos[result.index].verdict = result.verdict;
   applyProgress(result.progress);
   show(result.index);
   notify("Verdict annulé");

@@ -12,8 +12,13 @@ use std::path::{Path, PathBuf};
 /// Sous-dossier où atterrissent les photos écartées.
 pub const REJECT_DIR: &str = "_rejet";
 
-/// Fichier mémorisant les verdicts, pour reprendre un tri interrompu.
-const STATE_FILE: &str = ".raw-triage.json";
+/// Journal des verdicts, qui permet de reprendre un tri interrompu.
+///
+/// Une ligne par décision, ajoutée à la fin. Réécrire l'état complet à chaque
+/// touche coûterait un temps proportionnel au nombre de photos, sur un geste
+/// répété des milliers de fois par session. Le fichier est condensé une seule
+/// fois, à l'ouverture du dossier.
+const JOURNAL_FILE: &str = ".raw-triage.jsonl";
 
 /// Extensions reconnues comme fichiers RAW.
 const RAW_EXTENSIONS: &[&str] = &[
@@ -41,7 +46,6 @@ pub enum Verdict {
 pub struct Photo {
     pub name: String,
     pub verdict: Verdict,
-    pub bytes: u64,
 }
 
 /// Une photo et l'emplacement de son fichier.
@@ -67,9 +71,11 @@ pub struct Progress {
     pub pending: usize,
 }
 
-#[derive(Serialize, Default, Deserialize)]
-struct StateFile {
-    verdicts: HashMap<String, Verdict>,
+/// Une ligne du journal.
+#[derive(Serialize, Deserialize)]
+struct Decision {
+    name: String,
+    verdict: Verdict,
 }
 
 #[derive(Default)]
@@ -117,17 +123,26 @@ impl Session {
         Ok(session)
     }
 
-    /// Réapplique les verdicts d'une session précédente, s'il y en a.
+    /// Réapplique les verdicts d'une session précédente, puis condense le
+    /// journal pour qu'il ne grossisse pas d'une session à l'autre.
     fn restore_verdicts(&mut self) {
-        let path = self.root.join(STATE_FILE);
+        let path = self.root.join(JOURNAL_FILE);
         let Ok(raw) = std::fs::read_to_string(&path) else {
             return;
         };
-        let Ok(state) = serde_json::from_str::<StateFile>(&raw) else {
-            return; // fichier illisible : on repart d'un tri vierge
-        };
+
+        // Les lignes se rejouent dans l'ordre : pour une même photo, la
+        // dernière décision est celle qui vaut. Une ligne tronquée par un arrêt
+        // brutal est ignorée sans invalider les précédentes.
+        let mut latest: HashMap<String, Verdict> = HashMap::new();
+        for line in raw.lines().filter(|l| !l.trim().is_empty()) {
+            if let Ok(decision) = serde_json::from_str::<Decision>(line) {
+                latest.insert(decision.name, decision.verdict);
+            }
+        }
+
         for entry in &mut self.entries {
-            if let Some(&verdict) = state.verdicts.get(&entry.name) {
+            if let Some(&verdict) = latest.get(&entry.name) {
                 // Un « rejet » mémorisé désigne un fichier déjà déplacé, donc
                 // absent de ce dossier : seul « gardé » a du sens ici.
                 if verdict == Verdict::Keep {
@@ -135,20 +150,42 @@ impl Session {
                 }
             }
         }
+        self.compact_journal();
     }
 
-    fn persist_verdicts(&self) {
-        let verdicts = self
-            .entries
-            .iter()
-            .filter(|e| e.verdict != Verdict::Pending)
-            .map(|e| (e.name.clone(), e.verdict))
-            .collect();
-        let state = StateFile { verdicts };
-        if let Ok(json) = serde_json::to_string_pretty(&state) {
-            // Un échec d'écriture ne doit pas interrompre le tri : on perdrait
-            // seulement la reprise de session.
-            let _ = std::fs::write(self.root.join(STATE_FILE), json);
+    /// Réécrit le journal réduit aux verdicts en vigueur.
+    fn compact_journal(&self) {
+        let mut lines = String::new();
+        for entry in self.entries.iter().filter(|e| e.verdict != Verdict::Pending) {
+            if let Ok(line) = serde_json::to_string(&Decision {
+                name: entry.name.clone(),
+                verdict: entry.verdict,
+            }) {
+                lines.push_str(&line);
+                lines.push('\n');
+            }
+        }
+        let _ = std::fs::write(self.root.join(JOURNAL_FILE), lines);
+    }
+
+    /// Ajoute une décision à la fin du journal.
+    ///
+    /// Un échec d'écriture ne doit pas interrompre le tri : seule la reprise de
+    /// session en souffrirait.
+    fn record(&self, name: &str, verdict: Verdict) {
+        use std::io::Write;
+        let Ok(line) = serde_json::to_string(&Decision {
+            name: name.to_owned(),
+            verdict,
+        }) else {
+            return;
+        };
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.root.join(JOURNAL_FILE))
+        {
+            let _ = writeln!(file, "{line}");
         }
     }
 
@@ -162,7 +199,6 @@ impl Session {
             .map(|e| Photo {
                 name: e.name.clone(),
                 verdict: e.verdict,
-                bytes: std::fs::metadata(&e.path).map(|m| m.len()).unwrap_or(0),
             })
             .collect()
     }
@@ -220,19 +256,22 @@ impl Session {
         }
 
         self.entries[index].verdict = verdict;
+        let name = self.entries[index].name.clone();
         self.history.push(Applied {
             index,
             previous,
             moves,
         });
-        self.persist_verdicts();
+        self.record(&name, verdict);
         Ok(())
     }
 
     /// Défait le dernier verdict, en remettant les fichiers à leur place.
     ///
-    /// Renvoie l'index concerné pour que l'interface y revienne.
-    pub fn undo(&mut self) -> Option<usize> {
+    /// Renvoie la photo concernée et le verdict rétabli : l'interface se met
+    /// ainsi à jour sans relire toute la liste, ce qui serait hors de
+    /// proportion avec l'annulation d'un seul geste.
+    pub fn undo(&mut self) -> Option<(usize, Verdict)> {
         let last = self.history.pop()?;
 
         for (from, to) in last.moves.iter().rev() {
@@ -245,15 +284,19 @@ impl Session {
             let _ = move_file(from, to);
         }
 
+        let mut touched = None;
         if let Some(entry) = self.entries.get_mut(last.index) {
             entry.verdict = last.previous;
             // Le fichier est revenu à l'emplacement d'origine du couple.
             if let Some((_, origin)) = last.moves.first() {
                 entry.path = origin.clone();
             }
+            touched = Some(entry.name.clone());
         }
-        self.persist_verdicts();
-        Some(last.index)
+        if let Some(name) = touched {
+            self.record(&name, last.previous);
+        }
+        Some((last.index, last.previous))
     }
 
     /// Déplace le RAW et ses fichiers compagnons vers `target`.
@@ -279,28 +322,6 @@ impl Session {
         Ok(moves)
     }
 
-    /// Ramène toutes les photos écartées dans le dossier de départ.
-    ///
-    /// Renvoie le nombre de fichiers restaurés.
-    pub fn restore_all(&mut self) -> std::io::Result<usize> {
-        let rejected = self.root.join(REJECT_DIR);
-        if !rejected.is_dir() {
-            return Ok(0);
-        }
-        let mut restored = 0;
-        for item in std::fs::read_dir(&rejected)? {
-            let path = item?.path();
-            if !path.is_file() {
-                continue;
-            }
-            let destination = free_path(&self.root, &path);
-            if move_file(&path, &destination).is_ok() {
-                restored += 1;
-            }
-        }
-        self.history.clear();
-        Ok(restored)
-    }
 }
 
 fn is_raw(path: &Path) -> bool {
@@ -385,5 +406,174 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
             std::fs::copy(from, to)?;
             std::fs::remove_file(from)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+    /// Dossier de travail jetable, supprimé à la fin du test.
+    struct Sandbox(PathBuf);
+
+    impl Sandbox {
+        fn new() -> Self {
+            let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir()
+                .join(format!("raw-triage-test-{}-{unique}", std::process::id()));
+            std::fs::create_dir_all(&path).expect("dossier de test");
+            Sandbox(path)
+        }
+
+        /// Crée un fichier au contenu quelconque : le tri ne lit pas les pixels.
+        fn touch(&self, name: &str) -> PathBuf {
+            let path = self.0.join(name);
+            std::fs::write(&path, b"contenu").expect("ecriture");
+            path
+        }
+    }
+
+    impl Drop for Sandbox {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn seuls_les_raw_sont_recenses() {
+        let box_ = Sandbox::new();
+        box_.touch("A.CR3");
+        box_.touch("B.cr2");
+        box_.touch("notes.txt");
+        box_.touch("A.xmp"); // compagnon, pas une photo à trier
+
+        let session = Session::open(&box_.0).expect("ouverture");
+        let names: Vec<_> = session.photos().into_iter().map(|p| p.name).collect();
+        assert_eq!(names, vec!["A.CR3", "B.cr2"]);
+    }
+
+    #[test]
+    fn garder_ne_deplace_rien() {
+        let box_ = Sandbox::new();
+        let raw = box_.touch("A.CR3");
+
+        let mut session = Session::open(&box_.0).expect("ouverture");
+        session.decide(0, Verdict::Keep).expect("verdict");
+
+        assert!(raw.exists(), "la photo gardée doit rester en place");
+        assert!(!box_.0.join(REJECT_DIR).exists(), "aucun dossier à créer");
+        assert_eq!(session.progress().kept, 1);
+    }
+
+    #[test]
+    fn ecarter_emmene_les_fichiers_compagnons() {
+        let box_ = Sandbox::new();
+        let raw = box_.touch("A.CR3");
+        let sidecar = box_.touch("A.xmp");
+        let recipe = box_.touch("A.dop"); // fichier de développement DxO
+        let twin = box_.touch("A.JPG");
+        let other = box_.touch("A2.xmp"); // nom voisin : ne doit pas suivre
+
+        let mut session = Session::open(&box_.0).expect("ouverture");
+        session.decide(0, Verdict::Reject).expect("verdict");
+
+        let rejected = box_.0.join(REJECT_DIR);
+        for name in ["A.CR3", "A.xmp", "A.dop", "A.JPG"] {
+            assert!(rejected.join(name).exists(), "{name} devrait être écarté");
+        }
+        for left in [&raw, &sidecar, &recipe, &twin] {
+            assert!(!left.exists(), "{left:?} ne devrait plus être à sa place");
+        }
+        assert!(other.exists(), "un nom voisin ne doit pas être emporté");
+    }
+
+    #[test]
+    fn annuler_remet_tout_en_place() {
+        let box_ = Sandbox::new();
+        let raw = box_.touch("A.CR3");
+        let sidecar = box_.touch("A.xmp");
+
+        let mut session = Session::open(&box_.0).expect("ouverture");
+        session.decide(0, Verdict::Reject).expect("verdict");
+        let undone = session.undo().expect("annulation");
+
+        assert_eq!(undone, (0, Verdict::Pending));
+        assert!(raw.exists(), "le RAW doit revenir");
+        assert!(sidecar.exists(), "le compagnon doit revenir");
+        assert_eq!(session.progress().pending, 1);
+    }
+
+    #[test]
+    fn le_journal_restitue_les_verdicts_a_la_reouverture() {
+        let box_ = Sandbox::new();
+        box_.touch("A.CR3");
+        box_.touch("B.CR3");
+
+        let mut session = Session::open(&box_.0).expect("ouverture");
+        session.decide(0, Verdict::Keep).expect("verdict");
+        drop(session);
+
+        let reopened = Session::open(&box_.0).expect("réouverture");
+        let photos = reopened.photos();
+        assert_eq!(photos[0].verdict, Verdict::Keep, "verdict à retrouver");
+        assert_eq!(photos[1].verdict, Verdict::Pending);
+    }
+
+    #[test]
+    fn la_derniere_decision_ecrase_les_precedentes() {
+        let box_ = Sandbox::new();
+        box_.touch("A.CR3");
+
+        let mut session = Session::open(&box_.0).expect("ouverture");
+        session.decide(0, Verdict::Keep).expect("garder");
+        session.decide(0, Verdict::Reject).expect("écarter");
+        session.undo().expect("annulation");
+        drop(session);
+
+        // Le fichier est revenu, donc de nouveau recensé, et son verdict est
+        // celui d'avant le rejet.
+        let reopened = Session::open(&box_.0).expect("réouverture");
+        assert_eq!(reopened.photos()[0].verdict, Verdict::Keep);
+    }
+
+    #[test]
+    fn le_journal_est_condense_a_l_ouverture() {
+        let box_ = Sandbox::new();
+        box_.touch("A.CR3");
+
+        let mut session = Session::open(&box_.0).expect("ouverture");
+        for _ in 0..5 {
+            session.decide(0, Verdict::Keep).expect("garder");
+            session.decide(0, Verdict::Pending).expect("remettre en attente");
+        }
+        session.decide(0, Verdict::Keep).expect("garder");
+        drop(session);
+
+        // Réouvrir condense le journal : une seule ligne pour cette photo.
+        let _ = Session::open(&box_.0).expect("réouverture");
+        let journal = std::fs::read_to_string(box_.0.join(JOURNAL_FILE)).expect("journal");
+        assert_eq!(journal.lines().count(), 1, "journal à condenser");
+    }
+
+    #[test]
+    fn un_fichier_deja_present_dans_le_rejet_nest_pas_ecrase() {
+        let box_ = Sandbox::new();
+        box_.touch("A.CR3");
+        let rejected = box_.0.join(REJECT_DIR);
+        std::fs::create_dir_all(&rejected).expect("dossier");
+        std::fs::write(rejected.join("A.CR3"), b"un homonyme deja trie").expect("ecriture");
+
+        let mut session = Session::open(&box_.0).expect("ouverture");
+        session.decide(0, Verdict::Reject).expect("verdict");
+
+        assert_eq!(
+            std::fs::read(rejected.join("A.CR3")).expect("lecture"),
+            b"un homonyme deja trie",
+            "l'homonyme déjà présent doit être intact"
+        );
+        assert!(rejected.join("A-1.CR3").exists(), "le nouveau doit être numéroté");
     }
 }

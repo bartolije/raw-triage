@@ -88,7 +88,7 @@ Rien n'est supprimé.
   même volume c'est un renommage : instantané quelle que soit la taille du RAW.
 - Les **fichiers compagnons** suivent : `.xmp`, `.dop` (DxO), JPEG jumeau.
 - `⌘Z` remet le fichier à sa place.
-- Les verdicts sont notés dans `.raw-triage.json`, ce qui permet de reprendre un
+- Les verdicts sont notés dans `.raw-triage.jsonl`, ce qui permet de reprendre un
   tri interrompu là où il s'est arrêté.
 
 Quand le tri est fini et que vous êtes sûr, supprimez `_rejet/` à la main. C'est
@@ -108,6 +108,16 @@ volontairement la seule étape destructive, et elle vous appartient.
 - Un boîtier qui n'embarque pas de JPEG pleine résolution reste triable, mais son
   zoom 100 % sera limité à la résolution de l'aperçu disponible.
 - L'application n'est pas signée par un compte développeur Apple.
+
+## Tests
+
+```sh
+cd src-tauri && cargo test
+```
+
+Ils couvrent le module qui déplace les fichiers : compagnons emmenés avec le
+RAW, annulation qui remet tout en place, journal relu et condensé, homonyme
+déjà présent dans `_rejet/` qui n'est pas écrasé.
 
 ## Construire
 
