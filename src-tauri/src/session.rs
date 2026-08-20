@@ -5,9 +5,20 @@
 //! un simple renommage — instantané quelle que soit la taille du RAW, et
 //! réversible tant que le dossier n'a pas été vidé.
 
+use crate::afpoint::AfPoint;
+use crate::extract::PreviewRef;
+use crate::metadata::Metadata;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+
+/// Nombre de lecteurs lancés de front au recensement.
+///
+/// Un lecteur attend le disque, il ne calcule pas : la borne utile est le
+/// nombre de requêtes qu'on laisse en vol, non le nombre de cœurs. Le plafond
+/// évite seulement de noyer un lecteur de carte mémoire.
+const MAX_LECTEURS: usize = 16;
 
 /// Sous-dossier où atterrissent les photos écartées.
 pub const REJECT_DIR: &str = "_rejet";
@@ -55,6 +66,41 @@ pub enum Verdict {
 pub struct Photo {
     pub name: String,
     pub verdict: Verdict,
+    /// Instant de prise de vue, en centièmes de seconde, à l'heure du boîtier.
+    /// Absent quand le fichier ne le déclare pas lisiblement.
+    pub instant: Option<i64>,
+}
+
+/// Ce qu'une photo a déjà livré, et qu'on ne relira pas.
+///
+/// Une case par information : parcourir un dossier sans jamais agrandir ne
+/// paie pas la lecture du collimateur. Rien ici ne contient de pixels —
+/// seulement des positions et des nombres, quelques centaines d'octets par
+/// photo.
+#[derive(Default)]
+pub struct PhotoCache {
+    pub previews: OnceLock<Vec<PreviewRef>>,
+    pub af_points: OnceLock<Vec<AfPoint>>,
+}
+
+/// De quoi lire une photo une fois le verrou de la session relâché.
+pub struct PhotoHandle {
+    pub path: PathBuf,
+    pub cache: Arc<PhotoCache>,
+}
+
+/// Remplit une case du cache, sans y graver un échec.
+///
+/// Un fichier qu'un verdict vient de déplacer, ou qu'une copie depuis la carte
+/// n'a pas fini d'écrire, doit rester relisible : y inscrire une liste vide le
+/// condamnerait pour toute la session, alors qu'une nouvelle tentative ne coûte
+/// que quelques microsecondes sur des pages déjà projetées.
+pub fn en_cache<T>(case: &OnceLock<T>, lire: impl FnOnce() -> Option<T>) -> Option<&T> {
+    if let Some(valeur) = case.get() {
+        return Some(valeur);
+    }
+    let _ = case.set(lire()?);
+    case.get()
 }
 
 /// Une photo et l'emplacement de son fichier.
@@ -65,6 +111,10 @@ struct Entry {
     /// de même nom venues de cartes différentes.
     bytes: u64,
     verdict: Verdict,
+    /// Lue une seule fois, au recensement.
+    meta: Metadata,
+    /// Partagé avec le fil qui sert les images.
+    cache: Arc<PhotoCache>,
 }
 
 /// Un déplacement effectué, conservé pour pouvoir revenir en arrière.
@@ -112,7 +162,7 @@ impl Session {
     /// Seules les métadonnées du système de fichiers sont lues, jamais le
     /// contenu — l'ouverture reste immédiate sur plusieurs milliers d'images.
     pub fn open(root: &Path) -> std::io::Result<Self> {
-        let mut entries = Vec::new();
+        let mut trouves = Vec::new();
 
         for item in std::fs::read_dir(root)? {
             let item = item?;
@@ -135,17 +185,34 @@ impl Session {
             if !infos.is_file() || infos.len() < TAILLE_MINIMALE {
                 continue;
             }
-            entries.push(Entry {
-                name: name.to_owned(),
-                path: path.clone(),
-                bytes: infos.len(),
-                verdict: Verdict::Pending,
-            });
+            trouves.push((name.to_owned(), path, infos.len()));
         }
 
-        // Les noms de fichiers d'un boîtier sont séquentiels : l'ordre
-        // alphabétique restitue l'ordre de prise de vue.
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        // L'ordre des noms précède la chronologie : au sein d'un boîtier ils
+        // sont séquentiels, ce qui départage proprement deux photos prises
+        // dans la même fraction de seconde et range celles dont la date est
+        // illisible.
+        trouves.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let fiches = lire_les_fiches(&trouves);
+        let mut entries: Vec<Entry> = trouves
+            .into_iter()
+            .zip(fiches)
+            .map(|((name, path, bytes), meta)| Entry {
+                name,
+                path,
+                bytes,
+                verdict: Verdict::Pending,
+                meta,
+                cache: Arc::new(PhotoCache::default()),
+            })
+            .collect();
+
+        // Puis la chronologie, en tri stable : le nom reste l'arbitre des
+        // égalités. Les photos dont la date manque ferment la liste — les
+        // laisser remonter en tête ferait de la première image affichée une
+        // image qu'on n'a justement pas su lire.
+        entries.sort_by_key(|e| (e.meta.instant.is_none(), e.meta.instant));
 
         let mut session = Session {
             root: root.to_owned(),
@@ -154,6 +221,24 @@ impl Session {
         };
         session.restore_verdicts();
         Ok(session)
+    }
+
+    /// Tout ce qu'il faut pour lire une photo, relevé en une prise de verrou.
+    ///
+    /// Le chemin est copié et le cache partagé : la lecture du fichier se fait
+    /// ensuite verrou relâché. Une lecture disque lente ne peut donc pas figer
+    /// les verdicts, qui attendent le même verrou.
+    pub fn handle(&self, index: usize) -> Option<PhotoHandle> {
+        let entry = self.entries.get(index)?;
+        Some(PhotoHandle {
+            path: entry.path.clone(),
+            cache: Arc::clone(&entry.cache),
+        })
+    }
+
+    /// La fiche de prise de vue d'une photo, lue au recensement.
+    pub fn meta_at(&self, index: usize) -> Option<Metadata> {
+        self.entries.get(index).map(|e| e.meta.clone())
     }
 
     /// Réapplique les verdicts d'une session précédente, puis condense le
@@ -257,6 +342,7 @@ impl Session {
             .map(|e| Photo {
                 name: e.name.clone(),
                 verdict: e.verdict,
+                instant: e.meta.instant,
             })
             .collect()
     }
@@ -381,6 +467,44 @@ impl Session {
         Ok(moves)
     }
 
+}
+
+/// Lit la fiche de chaque photo, plusieurs fichiers de front.
+///
+/// Chaque fil écrit dans sa propre tranche du résultat, aux mêmes rangs que sa
+/// tranche d'entrée : l'ordre est celui de l'entrée, sans recollement, donc
+/// sans occasion d'intervertir deux photos. C'est ce qui compte le plus ici —
+/// l'interface désigne les photos par leur rang, et un ordre qui changerait
+/// d'une ouverture à l'autre déplacerait le point de reprise.
+///
+/// Sur un disque interne la lecture d'une fiche coûte quelques centaines de
+/// microsecondes ; sur un disque externe ou une carte, c'est l'attente qui
+/// domine, et plusieurs milliers d'ouvertures se compteraient en secondes.
+fn lire_les_fiches(trouves: &[(String, PathBuf, u64)]) -> Vec<Metadata> {
+    if trouves.is_empty() {
+        return Vec::new();
+    }
+
+    let mut fiches = vec![Metadata::default(); trouves.len()];
+    let lecteurs = trouves.len().min(MAX_LECTEURS);
+    if lecteurs <= 1 {
+        for ((_, path, _), place) in trouves.iter().zip(fiches.iter_mut()) {
+            *place = Metadata::lire_fichier(path);
+        }
+        return fiches;
+    }
+
+    let tranche = trouves.len().div_ceil(lecteurs).max(1);
+    std::thread::scope(|portee| {
+        for (entrees, places) in trouves.chunks(tranche).zip(fiches.chunks_mut(tranche)) {
+            portee.spawn(move || {
+                for ((_, path, _), place) in entrees.iter().zip(places.iter_mut()) {
+                    *place = Metadata::lire_fichier(path);
+                }
+            });
+        }
+    });
+    fiches
 }
 
 fn is_raw(path: &Path) -> bool {
@@ -518,6 +642,114 @@ mod tests {
         let session = Session::open(&box_.0).expect("ouverture");
         let names: Vec<_> = session.photos().into_iter().map(|p| p.name).collect();
         assert_eq!(names, vec!["A.CR3", "B.cr2"]);
+    }
+
+    /// Écrit un CR3 minimal daté, complété pour atteindre la taille qu'exige
+    /// le recensement.
+    fn photo_datee(box_: &Sandbox, nom: &str, date: &str, fraction: &str) -> PathBuf {
+        let mut octets = crate::echantillons::cr3_date(date, fraction);
+        octets.resize(TAILLE_MINIMALE as usize + 1, 0);
+        let chemin = box_.0.join(nom);
+        std::fs::write(&chemin, octets).expect("ecriture");
+        chemin
+    }
+
+    fn noms(session: &Session) -> Vec<String> {
+        session.photos().into_iter().map(|p| p.name).collect()
+    }
+
+    #[test]
+    fn les_photos_sont_classees_par_prise_de_vue_et_non_par_nom() {
+        let box_ = Sandbox::new();
+        // Deux boîtiers aux préfixes différents : l'ordre des noms entrelace
+        // les séries et n'a aucun rapport avec la chronologie.
+        photo_datee(&box_, "3U2A0001.CR3", "2026:08:20 14:00:00", "00");
+        photo_datee(&box_, "3G0A9999.CR3", "2026:08:20 13:00:00", "00");
+        photo_datee(&box_, "3U2A0002.CR3", "2026:08:20 15:00:00", "00");
+
+        let session = Session::open(&box_.0).expect("ouverture");
+        assert_eq!(
+            noms(&session),
+            vec!["3G0A9999.CR3", "3U2A0001.CR3", "3U2A0002.CR3"]
+        );
+    }
+
+    #[test]
+    fn la_fraction_de_seconde_departage_une_rafale() {
+        let box_ = Sandbox::new();
+        photo_datee(&box_, "C.CR3", "2026:08:20 13:00:01", "34");
+        photo_datee(&box_, "A.CR3", "2026:08:20 13:00:01", "00");
+        photo_datee(&box_, "B.CR3", "2026:08:20 13:00:01", "29");
+
+        let session = Session::open(&box_.0).expect("ouverture");
+        assert_eq!(noms(&session), vec!["A.CR3", "B.CR3", "C.CR3"]);
+    }
+
+    #[test]
+    fn une_photo_sans_date_lisible_ferme_la_liste() {
+        let box_ = Sandbox::new();
+        // Un fichier assez gros pour être recensé, mais dont rien ne se lit.
+        box_.touch("AAA_illisible.CR3");
+        photo_datee(&box_, "ZZZ_datee.CR3", "2026:08:20 13:00:00", "00");
+
+        let session = Session::open(&box_.0).expect("ouverture");
+        assert_eq!(
+            noms(&session),
+            vec!["ZZZ_datee.CR3", "AAA_illisible.CR3"],
+            "une photo qu'on n'a pas su lire ne doit pas ouvrir la session"
+        );
+    }
+
+    #[test]
+    fn des_instants_identiques_gardent_lordre_des_noms() {
+        let box_ = Sandbox::new();
+        for nom in ["C.CR3", "A.CR3", "B.CR3"] {
+            photo_datee(&box_, nom, "2026:08:20 13:00:00", "50");
+        }
+        let session = Session::open(&box_.0).expect("ouverture");
+        assert_eq!(noms(&session), vec!["A.CR3", "B.CR3", "C.CR3"]);
+    }
+
+    #[test]
+    fn un_verdict_suit_sa_photo_malgre_le_reordonnancement() {
+        let box_ = Sandbox::new();
+        // Le nom et la date sont en ordre inverse : un verdict rejoué par rang
+        // se poserait sur l'autre photo.
+        photo_datee(&box_, "AAA.CR3", "2026:08:20 15:00:00", "00");
+        photo_datee(&box_, "ZZZ.CR3", "2026:08:20 13:00:00", "00");
+
+        let mut session = Session::open(&box_.0).expect("ouverture");
+        assert_eq!(noms(&session), vec!["ZZZ.CR3", "AAA.CR3"]);
+        session.decide(0, Verdict::Keep).expect("garder ZZZ");
+        drop(session);
+
+        let rouverte = Session::open(&box_.0).expect("réouverture");
+        let photos = rouverte.photos();
+        assert_eq!(photos[0].name, "ZZZ.CR3");
+        assert_eq!(photos[0].verdict, Verdict::Keep, "le verdict suit le nom");
+        assert_eq!(photos[1].verdict, Verdict::Pending);
+    }
+
+    #[test]
+    fn le_recensement_rend_toujours_le_meme_ordre() {
+        let box_ = Sandbox::new();
+        // Assez de fichiers pour que plusieurs lecteurs travaillent de front.
+        for i in 0..40 {
+            photo_datee(
+                &box_,
+                &format!("IMG_{i:04}.CR3"),
+                "2026:08:20 13:00:00",
+                &format!("{:02}", i % 100),
+            );
+        }
+        let reference = noms(&Session::open(&box_.0).expect("ouverture"));
+        for _ in 0..5 {
+            assert_eq!(
+                noms(&Session::open(&box_.0).expect("ouverture")),
+                reference,
+                "la lecture en parallèle ne doit pas changer l'ordre"
+            );
+        }
     }
 
     #[test]

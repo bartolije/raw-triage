@@ -216,6 +216,7 @@ pub(crate) fn capteur_brut(taille: usize) -> Vec<u8> {
     out
 }
 
+pub(crate) const TIFF_ASCII: u16 = 2;
 pub(crate) const TIFF_SHORT: u16 = 3;
 pub(crate) const TIFF_LONG: u16 = 4;
 
@@ -295,4 +296,45 @@ pub(crate) fn cmt3(bloc: &[u8]) -> Vec<u8> {
     ));
     out.extend_from_slice(bloc);
     out
+}
+
+/// Un bloc `CMT2` portant l'instant de la prise de vue.
+///
+/// La date dépasse quatre octets : sa valeur est déportée après les entrées,
+/// à une position comptée depuis le début du bloc — la confusion avec une
+/// position dans le fichier est justement ce que les vérifications traquent.
+/// La fraction de seconde, plus courte, tient dans l'entrée elle-même.
+pub(crate) fn cmt2_date(date: &str, fraction: &str) -> Vec<u8> {
+    const DATE_ORIGINE: u16 = 0x9003;
+    const FRACTION: u16 = 0x9291;
+
+    let mut horodatage = date.as_bytes().to_vec();
+    horodatage.push(0);
+    let mut brefs = fraction.as_bytes().to_vec();
+    brefs.push(0);
+
+    let debut_ifd = 8u32;
+    let taille_ifd = ifd(&[entree(0, 0, 0, 0), entree(0, 0, 0, 0)], 0).len() as u32;
+    let tas = debut_ifd + taille_ifd;
+
+    let mut en_ligne = [0u8; 4];
+    let pris = brefs.len().min(4);
+    en_ligne[..pris].copy_from_slice(&brefs[..pris]);
+
+    let mut out = tiff(debut_ifd);
+    out.extend(ifd(
+        &[
+            entree(DATE_ORIGINE, TIFF_ASCII, horodatage.len() as u32, tas),
+            entree(FRACTION, TIFF_ASCII, brefs.len() as u32, u32::from_le_bytes(en_ligne)),
+        ],
+        0,
+    ));
+    out.extend_from_slice(&horodatage);
+    out
+}
+
+/// Un CR3 minimal dont on connaît l'instant de prise de vue.
+pub(crate) fn cr3_date(date: &str, fraction: &str) -> Vec<u8> {
+    let bloc = boite(b"CMT2", &cmt2_date(date, fraction));
+    cr3(&uuid_canon(&bloc), &[], &[], false)
 }

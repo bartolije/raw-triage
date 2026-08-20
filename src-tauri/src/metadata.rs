@@ -105,6 +105,27 @@ impl Metadata {
     /// Les trois blocs tiennent dans les premières dizaines de kilooctets du
     /// fichier : la projection n'en touche que quelques pages, jamais les
     /// mégaoctets de données capteur.
+    /// Lit la fiche d'un RAW désigné par son chemin.
+    ///
+    /// La projection en mémoire ne charge que les pages consultées : les blocs
+    /// tiennent dans les premières dizaines de kilooctets, si bien qu'un
+    /// fichier de vingt mégaoctets n'en coûte que quelques-uns. Un fichier
+    /// illisible rend une fiche vide plutôt qu'une erreur — au recensement,
+    /// une photo dont on ne sait rien doit rester dans la liste.
+    ///
+    /// Sûreté : une modification du fichier par un autre programme pendant la
+    /// lecture invaliderait la projection. Le tri opère sur des fichiers que
+    /// l'utilisateur vient de copier et que lui seul manipule.
+    pub fn lire_fichier(chemin: &std::path::Path) -> Self {
+        let Ok(fichier) = std::fs::File::open(chemin) else {
+            return Self::default();
+        };
+        let Ok(projection) = (unsafe { memmap2::Mmap::map(&fichier) }) else {
+            return Self::default();
+        };
+        Self::lire(&projection)
+    }
+
     pub fn lire(data: &[u8]) -> Self {
         let cmt1 = Tiff::dans(data, Bloc::Cmt1);
         let cmt2 = Tiff::dans(data, Bloc::Cmt2);

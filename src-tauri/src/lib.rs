@@ -15,7 +15,7 @@ mod extract;
 mod metadata;
 mod session;
 
-use session::{Session, Verdict};
+use session::{en_cache, Session, Verdict};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -137,14 +137,19 @@ fn with_mapped<T>(path: &std::path::Path, read: impl FnOnce(&[u8]) -> T) -> Opti
 /// contente alors de ne rien afficher.
 #[tauri::command]
 fn af_points(state: State<'_, AppState>, index: usize) -> Vec<afpoint::AfPoint> {
-    let path = {
+    let Some(photo) = ({
         let session = verrouiller(&state.session);
-        match session.path_at(index) {
-            Some(path) => path.to_owned(),
-            None => return Vec::new(),
-        }
+        session.handle(index)
+    }) else {
+        return Vec::new();
     };
-    with_mapped(&path, |data| afpoint::af_points(data)).unwrap_or_default()
+    // Le verrou est relâché : la lecture du fichier ne retient plus les
+    // verdicts, et le résultat sert aux affichages suivants de la même photo.
+    en_cache(&photo.cache.af_points, || {
+        with_mapped(&photo.path, |data| afpoint::af_points(data))
+    })
+    .cloned()
+    .unwrap_or_default()
 }
 
 /// Dossier indiqué au lancement, s'il y en a un.
@@ -219,23 +224,26 @@ fn serve(app: &tauri::AppHandle, uri_path: &str) -> Response<Vec<u8>> {
         return error(StatusCode::GONE, "dossier refermé");
     }
 
-    // Le verrou n'est tenu que le temps de relever le chemin : la lecture du
-    // fichier, elle, ne doit pas bloquer les verdicts.
-    let path = {
+    // Le verrou n'est tenu que le temps de relever le chemin et de partager le
+    // cache : la lecture du fichier, elle, ne doit pas bloquer les verdicts.
+    let photo = {
         let state = app.state::<AppState>();
         let session = verrouiller(&state.session);
-        match session.path_at(index) {
-            Some(path) => path.to_owned(),
+        match session.handle(index) {
+            Some(photo) => photo,
             None => return error(StatusCode::NOT_FOUND, "photo inconnue"),
         }
     };
 
     // L'aperçu est copié pendant que le fichier est projeté : la réponse doit
     // posséder ses octets.
-    let found = with_mapped(&path, |data| {
-        let previews = extract::previews(data);
+    let found = with_mapped(&photo.path, |data| {
+        // Le repérage des aperçus ne dépend pas du niveau demandé : il sert
+        // aussi bien à l'aperçu léger qu'à la pleine résolution, et les deux
+        // sont demandés pour chaque photo.
+        let previews = en_cache(&photo.cache.previews, || Some(extract::previews(data)))?;
         level
-            .pick(&previews)
+            .pick(previews)
             .and_then(|chosen| chosen.slice(data).map(|bytes| (chosen, bytes.to_vec())))
     });
 
