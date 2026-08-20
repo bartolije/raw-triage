@@ -79,18 +79,39 @@ button:hover { background: rgba(255, 255, 255, 0.12); }
 /* En zoom, laisser voir les vrais pixels plutôt qu'un lissage trompeur. */
 .canvas.pixelated .layer { image-rendering: pixelated; }
 
-/* Le collimateur autofocus. Son liseré est aminci en JS à mesure qu'on zoome,
-   pour rester un repère sans masquer les détails qu'on vient inspecter. */
-.afLayer { pointer-events: none; }
+/* Le collimateur autofocus, dessiné en crochets d'angle plutôt qu'en cadre
+   fermé : la zone couvre plusieurs fois la taille de l'œil sur un sujet
+   lointain, et un cadre plein masquerait ce qu'on vient justement inspecter.
+   L'épaisseur est compensée en JS à mesure qu'on zoome. */
+.afLayer {
+  pointer-events: none;
+  --stroke: 1.5px;
+}
 .afBox {
   position: absolute;
-  border: 1.5px solid rgba(255, 255, 255, 0.55);
-  border-radius: 2px;
+  --tint: rgba(255, 255, 255, 0.6);
+  /* Deux traits par angle : un horizontal, un vertical. */
+  background-image:
+    linear-gradient(var(--tint), var(--tint)), linear-gradient(var(--tint), var(--tint)),
+    linear-gradient(var(--tint), var(--tint)), linear-gradient(var(--tint), var(--tint)),
+    linear-gradient(var(--tint), var(--tint)), linear-gradient(var(--tint), var(--tint)),
+    linear-gradient(var(--tint), var(--tint)), linear-gradient(var(--tint), var(--tint));
+  background-repeat: no-repeat;
+  background-size:
+    26% var(--stroke), var(--stroke) 26%,
+    26% var(--stroke), var(--stroke) 26%,
+    26% var(--stroke), var(--stroke) 26%,
+    26% var(--stroke), var(--stroke) 26%;
+  background-position:
+    left top, left top,
+    right top, right top,
+    left bottom, left bottom,
+    right bottom, right bottom;
+  /* Détacher les traits d'un fond clair sans ajouter de matière visible. */
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.55));
 }
-.afBox.locked {
-  border-color: var(--keep);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
-}
+/* La zone que le boîtier signale comme ayant accroché. */
+.afBox.locked { --tint: var(--keep); }
 
 /* --- Barres --- */
 .bar {

@@ -270,10 +270,8 @@ function applyTransform() {
   screenLayer.style.transform = transform;
   fullLayer.style.transform = transform;
   afLayer.style.transform = transform;
-  // Compenser l'échelle pour que le liseré garde son épaisseur apparente.
-  for (const box of afLayer.children) {
-    (box as HTMLElement).style.borderWidth = `${1.5 / zoom}px`;
-  }
+  // Compenser l'échelle pour que les traits gardent leur épaisseur apparente.
+  afLayer.style.setProperty("--stroke", `${1.5 / zoom}px`);
 
   const showing = zoom > 1.01;
   canvas.classList.toggle("pixelated", zoom >= pixelPerfectZoom() * 0.99);
