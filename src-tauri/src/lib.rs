@@ -94,6 +94,27 @@ struct Undone {
     progress: session::Progress,
 }
 
+#[derive(serde::Serialize)]
+struct KeptOnly {
+    /// Rangs des photos écartées, pour que l'interface les marque sans relire
+    /// la liste entière.
+    rejected: Vec<usize>,
+    progress: session::Progress,
+}
+
+/// Retient une photo et écarte le reste de sa rafale.
+#[tauri::command]
+fn keep_only(state: State<'_, AppState>, index: usize) -> Result<KeptOnly, String> {
+    let mut session = verrouiller(&state.session);
+    let rejected = session
+        .keep_only(index)
+        .map_err(|e| format!("Déplacement impossible : {e}"))?;
+    Ok(KeptOnly {
+        rejected,
+        progress: session.progress(),
+    })
+}
+
 /// Défait le dernier verdict et indique la photo à réafficher.
 ///
 /// Seule la photo touchée est décrite : relire la liste entière ferait, sur
@@ -275,6 +296,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_folder,
             decide,
+            keep_only,
             undo,
             photo_path,
             initial_folder,

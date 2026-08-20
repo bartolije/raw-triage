@@ -20,6 +20,17 @@ use std::sync::{Arc, OnceLock};
 /// évite seulement de noyer un lecteur de carte mémoire.
 const MAX_LECTEURS: usize = 16;
 
+/// Écart au-delà duquel deux prises n'appartiennent plus à la même rafale,
+/// en centièmes de seconde.
+///
+/// Mesuré sur des séries réelles : au sein d'une rafale les écarts ne dépassent
+/// pas un tiers de seconde, tandis que deux rafales sont séparées d'au moins
+/// une seconde et huit dixièmes. Une seconde laisse donc trois fois la marge
+/// d'un côté sans risquer de fondre deux séries de l'autre. À cadence élevée
+/// les écarts internes tombent vers deux centièmes, ce qui élargit encore
+/// l'intervalle.
+const SEUIL_RAFALE: i64 = 100;
+
 /// Sous-dossier où atterrissent les photos écartées.
 pub const REJECT_DIR: &str = "_rejet";
 
@@ -61,11 +72,24 @@ pub enum Verdict {
     Reject,
 }
 
+/// Place d'une photo dans sa rafale.
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Burst {
+    /// Numéro du groupe, qui permet de reconnaître deux images d'une même
+    /// salve sans comparer leurs instants.
+    pub id: usize,
+    /// Rang dans le groupe, à partir de un.
+    pub rank: usize,
+    /// Nombre d'images du groupe. Vaut un pour une photo isolée.
+    pub size: usize,
+}
+
 /// Une photo telle que l'interface la voit.
 #[derive(Serialize, Clone)]
 pub struct Photo {
     pub name: String,
     pub verdict: Verdict,
+    pub burst: Burst,
     /// Ce que le boîtier a consigné : instant, exposition, objectif.
     ///
     /// La fiche voyage avec la liste plutôt que d'être redemandée photo par
@@ -119,10 +143,18 @@ struct Entry {
     meta: Metadata,
     /// Partagé avec le fil qui sert les images.
     cache: Arc<PhotoCache>,
+    /// Renseignée après le classement, quand les voisines sont connues.
+    burst: Burst,
 }
 
 /// Un déplacement effectué, conservé pour pouvoir revenir en arrière.
 struct Applied {
+    /// Geste auquel ce déplacement appartient.
+    ///
+    /// Écarter le reste d'une rafale touche des dizaines de fichiers d'un seul
+    /// mouvement : les annuler un par un serait absurde, et l'annulation défait
+    /// donc tout ce qui porte le même numéro.
+    geste: u64,
     index: usize,
     previous: Verdict,
     /// Couples (destination, origine) à rejouer en sens inverse.
@@ -157,6 +189,8 @@ pub struct Session {
     root: PathBuf,
     entries: Vec<Entry>,
     history: Vec<Applied>,
+    /// Numéro du dernier geste enregistré.
+    geste: u64,
 }
 
 impl Session {
@@ -209,6 +243,7 @@ impl Session {
                 verdict: Verdict::Pending,
                 meta,
                 cache: Arc::new(PhotoCache::default()),
+                burst: Burst { id: 0, rank: 1, size: 1 },
             })
             .collect();
 
@@ -218,10 +253,13 @@ impl Session {
         // image qu'on n'a justement pas su lire.
         entries.sort_by_key(|e| (e.meta.instant.is_none(), e.meta.instant));
 
+        grouper_en_rafales(&mut entries);
+
         let mut session = Session {
             root: root.to_owned(),
             entries,
             history: Vec::new(),
+            geste: 0,
         };
         session.restore_verdicts();
         Ok(session)
@@ -341,6 +379,7 @@ impl Session {
             .map(|e| Photo {
                 name: e.name.clone(),
                 verdict: e.verdict,
+                burst: e.burst,
                 shot: e.meta.clone(),
             })
             .collect()
@@ -370,6 +409,43 @@ impl Session {
     /// Garder ne déplace rien : la photo reste où elle est, et seul le fichier
     /// d'état la note comme jugée.
     pub fn decide(&mut self, index: usize, verdict: Verdict) -> std::io::Result<()> {
+        let geste = self.prochain_geste();
+        self.decider_dans(geste, index, verdict)
+    }
+
+    /// Retient une photo et écarte le reste de sa rafale.
+    ///
+    /// Renvoie les rangs des images écartées. Tout se défait d'une seule
+    /// annulation : c'est un geste, pas une suite de verdicts.
+    pub fn keep_only(&mut self, index: usize) -> std::io::Result<Vec<usize>> {
+        let Some(rafale) = self.entries.get(index).map(|e| e.burst.id) else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "photo inconnue",
+            ));
+        };
+        let autres: Vec<usize> = (0..self.entries.len())
+            .filter(|&i| i != index && self.entries[i].burst.id == rafale)
+            .collect();
+
+        let geste = self.prochain_geste();
+        // La retenue d'abord : si un déplacement échoue ensuite, la photo
+        // choisie porte déjà son verdict.
+        self.decider_dans(geste, index, Verdict::Keep)?;
+        let mut ecartees = Vec::new();
+        for i in autres {
+            self.decider_dans(geste, i, Verdict::Reject)?;
+            ecartees.push(i);
+        }
+        Ok(ecartees)
+    }
+
+    fn prochain_geste(&mut self) -> u64 {
+        self.geste += 1;
+        self.geste
+    }
+
+    fn decider_dans(&mut self, geste: u64, index: usize, verdict: Verdict) -> std::io::Result<()> {
         let Some(entry) = self.entries.get(index) else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
@@ -402,6 +478,7 @@ impl Session {
         let name = self.entries[index].name.clone();
         let bytes = self.entries[index].bytes;
         self.history.push(Applied {
+            geste,
             index,
             previous,
             moves,
@@ -416,31 +493,43 @@ impl Session {
     /// ainsi à jour sans relire toute la liste, ce qui serait hors de
     /// proportion avec l'annulation d'un seul geste.
     pub fn undo(&mut self) -> Option<(usize, Verdict)> {
-        let last = self.history.pop()?;
+        // Tout ce qui porte le même numéro se défait ensemble : écarter le
+        // reste d'une rafale est un seul mouvement pour qui l'a fait.
+        let geste = self.history.last()?.geste;
+        let mut retour = None;
 
-        for (from, to) in last.moves.iter().rev() {
-            // Le renommage inverse peut échouer si le fichier a bougé entre
-            // temps ; on remet malgré tout le verdict, l'état affiché resterait
-            // sinon désynchronisé du disque.
-            if let Some(parent) = to.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let _ = move_file(from, to);
-        }
+        while self.history.last().is_some_and(|a| a.geste == geste) {
+            let Some(last) = self.history.pop() else {
+                break;
+            };
 
-        let mut touched = None;
-        if let Some(entry) = self.entries.get_mut(last.index) {
-            entry.verdict = last.previous;
-            // Le fichier est revenu à l'emplacement d'origine du couple.
-            if let Some((_, origin)) = last.moves.first() {
-                entry.path = origin.clone();
+            for (from, to) in last.moves.iter().rev() {
+                // Le renommage inverse peut échouer si le fichier a bougé entre
+                // temps ; on remet malgré tout le verdict, l'état affiché
+                // resterait sinon désynchronisé du disque.
+                if let Some(parent) = to.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = move_file(from, to);
             }
-            touched = Some((entry.name.clone(), entry.bytes));
+
+            let mut touched = None;
+            if let Some(entry) = self.entries.get_mut(last.index) {
+                entry.verdict = last.previous;
+                // Le fichier est revenu à l'emplacement d'origine du couple.
+                if let Some((_, origin)) = last.moves.first() {
+                    entry.path = origin.clone();
+                }
+                touched = Some((entry.name.clone(), entry.bytes));
+            }
+            if let Some((name, bytes)) = touched {
+                self.record(&name, last.previous, bytes);
+            }
+            // Le dernier dépilé est le premier qui avait été appliqué : c'est
+            // sur cette photo que l'interface doit revenir.
+            retour = Some((last.index, last.previous));
         }
-        if let Some((name, bytes)) = touched {
-            self.record(&name, last.previous, bytes);
-        }
-        Some((last.index, last.previous))
+        retour
     }
 
     /// Déplace le RAW et ses fichiers compagnons vers `target`.
@@ -466,6 +555,50 @@ impl Session {
         Ok(moves)
     }
 
+}
+
+/// Découpe la liste classée en rafales.
+///
+/// Ce découpage annote, il ne réordonne pas : les rangs restent ceux du
+/// classement chronologique.
+fn grouper_en_rafales(entries: &mut [Entry]) {
+    let mut id = 0;
+    for i in 0..entries.len() {
+        if i > 0 && !meme_rafale(&entries[i - 1], &entries[i]) {
+            id += 1;
+        }
+        entries[i].burst = Burst { id, rank: 1, size: 1 };
+    }
+
+    // Le rang et la taille ne se connaissent qu'une fois le groupe complet.
+    let mut tailles = vec![0usize; id + 1];
+    for entry in entries.iter() {
+        tailles[entry.burst.id] += 1;
+    }
+    let mut vus = vec![0usize; id + 1];
+    for entry in entries.iter_mut() {
+        let groupe = entry.burst.id;
+        vus[groupe] += 1;
+        entry.burst.rank = vus[groupe];
+        entry.burst.size = tailles[groupe];
+    }
+}
+
+/// Deux prises consécutives appartiennent-elles à la même salve ?
+fn meme_rafale(avant: &Entry, apres: &Entry) -> bool {
+    // Une photo dont l'instant manque ne se rattache à rien : rien ne permet
+    // d'affirmer qu'elle appartient à la série voisine.
+    let (Some(debut), Some(fin)) = (avant.meta.instant, apres.meta.instant) else {
+        return false;
+    };
+    if fin - debut > SEUIL_RAFALE {
+        return false;
+    }
+    // Deux boîtiers suivant la même scène produisent des prises rapprochées qui
+    // n'ont rien d'une rafale : les cadrages et les focales diffèrent, et les
+    // réunir donnerait une série incohérente à parcourir. Le numéro de série
+    // les distingue là où le modèle seul ne suffirait pas.
+    (&avant.meta.serie, &avant.meta.boitier) == (&apres.meta.serie, &apres.meta.boitier)
 }
 
 /// Lit la fiche de chaque photo, plusieurs fichiers de front.
@@ -655,6 +788,135 @@ mod tests {
 
     fn noms(session: &Session) -> Vec<String> {
         session.photos().into_iter().map(|p| p.name).collect()
+    }
+
+    /// Écrit un CR3 daté, attribué à un boîtier donné.
+    fn photo_du_boitier(
+        box_: &Sandbox,
+        nom: &str,
+        date: &str,
+        fraction: &str,
+        serie: &str,
+    ) -> PathBuf {
+        let mut octets = crate::echantillons::cr3_date_boitier(date, fraction, Some(serie));
+        octets.resize(TAILLE_MINIMALE as usize + 1, 0);
+        let chemin = box_.0.join(nom);
+        std::fs::write(&chemin, octets).expect("ecriture");
+        chemin
+    }
+
+    fn rafales(session: &Session) -> Vec<(usize, usize, usize)> {
+        session
+            .photos()
+            .into_iter()
+            .map(|p| (p.burst.id, p.burst.rank, p.burst.size))
+            .collect()
+    }
+
+    #[test]
+    fn des_prises_rapprochees_forment_une_rafale() {
+        let box_ = Sandbox::new();
+        photo_datee(&box_, "A.CR3", "2026:08:20 13:00:00", "00");
+        photo_datee(&box_, "B.CR3", "2026:08:20 13:00:00", "33");
+        photo_datee(&box_, "C.CR3", "2026:08:20 13:00:00", "66");
+
+        let session = Session::open(&box_.0).expect("ouverture");
+        assert_eq!(rafales(&session), vec![(0, 1, 3), (0, 2, 3), (0, 3, 3)]);
+    }
+
+    #[test]
+    fn un_ecart_plus_long_que_le_seuil_ouvre_une_rafale() {
+        let box_ = Sandbox::new();
+        photo_datee(&box_, "A.CR3", "2026:08:20 13:00:00", "00");
+        photo_datee(&box_, "B.CR3", "2026:08:20 13:00:00", "33");
+        // Presque deux secondes plus tard : une autre salve.
+        photo_datee(&box_, "C.CR3", "2026:08:20 13:00:02", "20");
+
+        let session = Session::open(&box_.0).expect("ouverture");
+        assert_eq!(rafales(&session), vec![(0, 1, 2), (0, 2, 2), (1, 1, 1)]);
+    }
+
+    #[test]
+    fn le_seuil_se_mesure_a_la_fraction_de_seconde_pres() {
+        let box_ = Sandbox::new();
+        // Exactement une seconde : encore la même rafale.
+        photo_datee(&box_, "A.CR3", "2026:08:20 13:00:00", "00");
+        photo_datee(&box_, "B.CR3", "2026:08:20 13:00:01", "00");
+        // Un centième de plus : la salve est rompue.
+        photo_datee(&box_, "C.CR3", "2026:08:20 13:00:02", "01");
+
+        let session = Session::open(&box_.0).expect("ouverture");
+        let ids: Vec<usize> = session.photos().into_iter().map(|p| p.burst.id).collect();
+        assert_eq!(ids, vec![0, 0, 1]);
+    }
+
+    #[test]
+    fn deux_boitiers_ne_se_melangent_pas_dans_une_rafale() {
+        let box_ = Sandbox::new();
+        // Deux appareils suivant la même scène : les prises se croisent dans le
+        // temps, mais les cadrages n'ont rien d'une salve continue.
+        photo_du_boitier(&box_, "A.CR3", "2026:08:20 13:00:00", "00", "BOITIER-1");
+        photo_du_boitier(&box_, "B.CR3", "2026:08:20 13:00:00", "20", "BOITIER-2");
+        photo_du_boitier(&box_, "C.CR3", "2026:08:20 13:00:00", "40", "BOITIER-1");
+
+        let session = Session::open(&box_.0).expect("ouverture");
+        let ids: Vec<usize> = session.photos().into_iter().map(|p| p.burst.id).collect();
+        assert_eq!(ids, vec![0, 1, 2], "chaque changement d'appareil rompt la salve");
+    }
+
+    #[test]
+    fn une_photo_sans_instant_ne_rejoint_aucune_rafale() {
+        let box_ = Sandbox::new();
+        photo_datee(&box_, "A.CR3", "2026:08:20 13:00:00", "00");
+        photo_datee(&box_, "B.CR3", "2026:08:20 13:00:00", "33");
+        box_.touch("Z_illisible.CR3");
+
+        let session = Session::open(&box_.0).expect("ouverture");
+        let derniere = session.photos().pop().expect("une photo");
+        assert_eq!(derniere.name, "Z_illisible.CR3");
+        assert_eq!(derniere.burst.size, 1, "seule dans son groupe");
+    }
+
+    #[test]
+    fn retenir_une_photo_ecarte_le_reste_de_sa_rafale() {
+        let box_ = Sandbox::new();
+        for (nom, fraction) in [("A.CR3", "00"), ("B.CR3", "30"), ("C.CR3", "60")] {
+            photo_datee(&box_, nom, "2026:08:20 13:00:00", fraction);
+        }
+        // Une autre salve, qui ne doit pas être touchée.
+        photo_datee(&box_, "D.CR3", "2026:08:20 13:00:05", "00");
+
+        let mut session = Session::open(&box_.0).expect("ouverture");
+        let ecartees = session.keep_only(1).expect("retenir B");
+
+        assert_eq!(ecartees, vec![0, 2]);
+        let verdicts: Vec<Verdict> = session.photos().into_iter().map(|p| p.verdict).collect();
+        assert_eq!(
+            verdicts,
+            vec![Verdict::Reject, Verdict::Keep, Verdict::Reject, Verdict::Pending]
+        );
+        assert!(box_.0.join(REJECT_DIR).join("A.CR3").exists());
+        assert!(box_.0.join("B.CR3").exists(), "la retenue ne bouge pas");
+        assert!(box_.0.join("D.CR3").exists(), "l'autre salve est intacte");
+    }
+
+    #[test]
+    fn une_seule_annulation_defait_toute_la_rafale() {
+        let box_ = Sandbox::new();
+        for (nom, fraction) in [("A.CR3", "00"), ("B.CR3", "30"), ("C.CR3", "60")] {
+            photo_datee(&box_, nom, "2026:08:20 13:00:00", fraction);
+        }
+
+        let mut session = Session::open(&box_.0).expect("ouverture");
+        session.keep_only(1).expect("retenir B");
+        let (index, _) = session.undo().expect("annulation");
+
+        assert_eq!(index, 1, "on revient sur la photo qu'on avait retenue");
+        let verdicts: Vec<Verdict> = session.photos().into_iter().map(|p| p.verdict).collect();
+        assert_eq!(verdicts, vec![Verdict::Pending; 3], "un seul geste, une seule annulation");
+        for nom in ["A.CR3", "B.CR3", "C.CR3"] {
+            assert!(box_.0.join(nom).exists(), "{nom} doit être revenu");
+        }
     }
 
     #[test]

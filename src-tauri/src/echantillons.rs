@@ -298,43 +298,68 @@ pub(crate) fn cmt3(bloc: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Un bloc `CMT2` portant l'instant de la prise de vue.
+/// Un bloc `CMT2` portant l'instant de la prise de vue, et le boîtier qui l'a
+/// produit lorsqu'on veut distinguer deux appareils.
 ///
-/// La date dépasse quatre octets : sa valeur est déportée après les entrées,
-/// à une position comptée depuis le début du bloc — la confusion avec une
-/// position dans le fichier est justement ce que les vérifications traquent.
-/// La fraction de seconde, plus courte, tient dans l'entrée elle-même.
-pub(crate) fn cmt2_date(date: &str, fraction: &str) -> Vec<u8> {
+/// Les valeurs de plus de quatre octets sont déportées après les entrées, à une
+/// position comptée depuis le début du bloc — la confusion avec une position
+/// dans le fichier est justement ce que les vérifications traquent. La fraction
+/// de seconde, plus courte, tient dans l'entrée elle-même.
+pub(crate) fn cmt2(date: &str, fraction: &str, serie: Option<&str>) -> Vec<u8> {
     const DATE_ORIGINE: u16 = 0x9003;
     const FRACTION: u16 = 0x9291;
+    const NUMERO_DE_SERIE: u16 = 0xA431;
 
     let mut horodatage = date.as_bytes().to_vec();
     horodatage.push(0);
     let mut brefs = fraction.as_bytes().to_vec();
     brefs.push(0);
+    let numero = serie.map(|s| {
+        let mut octets = s.as_bytes().to_vec();
+        octets.push(0);
+        octets
+    });
 
+    let nombre = 2 + usize::from(numero.is_some());
     let debut_ifd = 8u32;
-    let taille_ifd = ifd(&[entree(0, 0, 0, 0), entree(0, 0, 0, 0)], 0).len() as u32;
+    let taille_ifd = (2 + nombre * 12 + 4) as u32;
     let tas = debut_ifd + taille_ifd;
 
     let mut en_ligne = [0u8; 4];
     let pris = brefs.len().min(4);
     en_ligne[..pris].copy_from_slice(&brefs[..pris]);
 
+    // Les étiquettes se suivent dans l'ordre croissant, comme l'exige un IFD.
+    let mut entrees = vec![
+        entree(DATE_ORIGINE, TIFF_ASCII, horodatage.len() as u32, tas),
+        entree(FRACTION, TIFF_ASCII, brefs.len() as u32, u32::from_le_bytes(en_ligne)),
+    ];
+    if let Some(octets) = &numero {
+        entrees.push(entree(
+            NUMERO_DE_SERIE,
+            TIFF_ASCII,
+            octets.len() as u32,
+            tas + horodatage.len() as u32,
+        ));
+    }
+
     let mut out = tiff(debut_ifd);
-    out.extend(ifd(
-        &[
-            entree(DATE_ORIGINE, TIFF_ASCII, horodatage.len() as u32, tas),
-            entree(FRACTION, TIFF_ASCII, brefs.len() as u32, u32::from_le_bytes(en_ligne)),
-        ],
-        0,
-    ));
+    out.extend(ifd(&entrees, 0));
     out.extend_from_slice(&horodatage);
+    if let Some(octets) = &numero {
+        out.extend_from_slice(octets);
+    }
     out
 }
 
 /// Un CR3 minimal dont on connaît l'instant de prise de vue.
 pub(crate) fn cr3_date(date: &str, fraction: &str) -> Vec<u8> {
-    let bloc = boite(b"CMT2", &cmt2_date(date, fraction));
+    cr3_date_boitier(date, fraction, None)
+}
+
+/// Le même, attribué à un boîtier donné.
+pub(crate) fn cr3_date_boitier(date: &str, fraction: &str, serie: Option<&str>) -> Vec<u8> {
+    let bloc = boite(b"CMT2", &cmt2(date, fraction, serie));
     cr3(&uuid_canon(&bloc), &[], &[], false)
 }
+

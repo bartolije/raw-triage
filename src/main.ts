@@ -33,10 +33,23 @@ interface Shot {
   orientation?: number;
 }
 
+/** Place d'une photo dans sa salve. */
+interface Burst {
+  id: number;
+  rank: number;
+  size: number;
+}
+
 interface Photo {
   name: string;
   verdict: Verdict;
+  burst: Burst;
   shot: Shot;
+}
+
+interface KeptOnly {
+  rejected: number[];
+  progress: Progress;
 }
 
 interface Progress {
@@ -93,6 +106,7 @@ const afLayer = el<HTMLElement>("afLayer");
 const folderLabel = el<HTMLElement>("folder");
 const verdictBadge = el<HTMLElement>("verdictBadge");
 const summary = el<HTMLElement>("summary");
+const burstBadge = el<HTMLElement>("burst");
 const shotLine = el<HTMLElement>("shot");
 const shotFields = {
   speed: el<HTMLElement>("shotSpeed"),
@@ -213,6 +227,7 @@ function show(index: number) {
   nameLabel.textContent = photo.name;
   positionLabel.textContent = `${current + 1} / ${photos.length}`;
   paintVerdict();
+  paintBurst();
   paintShot();
 
   // L'aperçu léger d'abord : il s'affiche presque immédiatement.
@@ -274,6 +289,71 @@ function paintVerdict() {
   verdictBadge.hidden = false;
   verdictBadge.className = `verdict ${verdict}`;
   verdictBadge.textContent = verdict === "keep" ? "gardée" : "écartée";
+}
+
+/** Situe la photo dans sa salve.
+ *
+ *  Rien n'est montré pour une photo isolée : à quarante images par seconde on
+ *  juge des salves, et la mention n'a de sens que là où il y a un choix à faire.
+ */
+function paintBurst() {
+  const burst = photos[current]?.burst;
+  const groupee = burst !== undefined && burst.size > 1;
+  burstBadge.hidden = !groupee;
+  if (groupee) burstBadge.textContent = `salve ${burst.rank}/${burst.size}`;
+}
+
+/** Saute au début de la salve voisine.
+ *
+ *  Le pas naturel quand on parcourt une journée : on ne relit pas une salve
+ *  qu'on vient d'écarter, on passe à la suivante.
+ */
+function gotoBurst(direction: 1 | -1) {
+  const actuelle = photos[current]?.burst.id;
+  if (actuelle === undefined) return;
+
+  if (direction > 0) {
+    const suivante = photos.findIndex((p, i) => i > current && p.burst.id !== actuelle);
+    if (suivante === -1) return notify("Dernière salve");
+    return show(suivante);
+  }
+
+  // Vers l'arrière, on vise le PREMIER cliché d'une salve, pas son dernier :
+  // c'est par là qu'on veut la reprendre. Un premier appui ramène donc au début
+  // de la salve courante, le suivant à celui de la précédente.
+  const debut = photos.findIndex((p) => p.burst.id === actuelle);
+  if (debut < current) return show(debut);
+  if (debut === 0) return notify("Première salve");
+  const precedente = photos[debut - 1].burst.id;
+  show(photos.findIndex((p) => p.burst.id === precedente));
+}
+
+/** Retient la photo affichée et écarte le reste de sa salve. */
+async function keepOnly() {
+  const photo = photos[current];
+  if (!photo) return;
+  if (photo.burst.size <= 1) {
+    // Rien à écarter : le geste se ramène à un verdict ordinaire.
+    return decide(true);
+  }
+
+  const index = current;
+  flash.className = "flash";
+  void flash.offsetWidth;
+  flash.classList.add("keep");
+
+  try {
+    const result = await invoke<KeptOnly>("keep_only", { index });
+    photos[index].verdict = "keep";
+    for (const rang of result.rejected) photos[rang].verdict = "reject";
+    applyProgress(result.progress);
+    notify(`Salve tranchée : ${result.rejected.length} écartée(s)`);
+    advance();
+  } catch (error) {
+    // On ignore où le geste s'est interrompu : ne rien affirmer sur les
+    // voisines vaut mieux que de les marquer à tort.
+    notify(String(error));
+  }
 }
 
 /** Affiche les réglages de la photo courante.
@@ -726,6 +806,18 @@ window.addEventListener("keydown", (event) => {
     case "i":
     case "I":
       toggleShot();
+      break;
+    case "]":
+      event.preventDefault();
+      gotoBurst(1);
+      break;
+    case "[":
+      event.preventDefault();
+      gotoBurst(-1);
+      break;
+    case "Enter":
+      event.preventDefault();
+      void keepOnly();
       break;
     case "s":
     case "S":

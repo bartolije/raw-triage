@@ -23,9 +23,9 @@ R6 Mark II. Les autres sont des intentions, pas des certitudes.
   vue — ce que le réglage ci-dessus rend maintenant exact. Rien à faire sur le
   terrain, la même information au retour.
 
-> **État au 20 août 2026** : le socle, le classement chronologique et
-> l'affichage des réglages sont en place. Restent le groupement par rafale et
-> la sélection.
+> **État au 20 août 2026** : le socle, le classement chronologique, l'affichage
+> des réglages et le groupement par salves sont en place. Reste la sélection,
+> qui suppose d'abord de désigner les photos autrement que par leur rang.
 
 ## Tier 1 — avant le départ
 
@@ -136,7 +136,7 @@ développement, ce qui ne correspond à aucun usage prévu. Le nécessaire est
 consigné plus haut, et une recopie des métadonnées d'un fichier vers l'autre
 suffirait, sans code dédié.
 
-### 3. Grouper par rafale
+### 3. Grouper par rafale — FAIT
 
 À quarante images par seconde, on ne juge pas des photos mais des séries.
 Grouper sur l'écart de prise de vue, afficher le rang dans la rafale, permettre

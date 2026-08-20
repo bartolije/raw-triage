@@ -49,6 +49,12 @@ pub struct Metadata {
     pub focale: Option<String>,
     pub correction: Option<String>,
     pub objectif: Option<String>,
+    /// Numéro de série du boîtier.
+    ///
+    /// Deux appareils du même modèle portent le même nom : seul ce numéro les
+    /// distingue, ce dont dépend le découpage en rafales quand deux boîtiers
+    /// suivent la même scène.
+    pub serie: Option<String>,
     pub marque: Option<String>,
     pub boitier: Option<String>,
     /// Orientation TIFF brute, de 1 à 8.
@@ -86,6 +92,7 @@ const CORRECTION: u16 = 0x9204;
 const FOCALE: u16 = 0x920A;
 const FRACTION_ORIGINE: u16 = 0x9291;
 const OBJECTIF: u16 = 0xA434;
+const NUMERO_DE_SERIE: u16 = 0xA431;
 
 // --- CMT4, l'IFD GPS --------------------------------------------------------
 const LATITUDE_HEMISPHERE: u16 = 0x0001;
@@ -166,6 +173,7 @@ impl Metadata {
             // Le nom que déclare l'objectif, jamais la table de correspondance
             // du boîtier : celle-ci prend le Sigma 150-600 pour un 70-200.
             objectif: cmt2.as_ref().and_then(|t| t.texte(OBJECTIF)),
+            serie: cmt2.as_ref().and_then(|t| t.texte(NUMERO_DE_SERIE)),
             marque: cmt1.as_ref().and_then(|t| t.texte(MARQUE)),
             boitier: cmt1.as_ref().and_then(|t| t.texte(MODELE)),
             orientation: cmt1
@@ -612,6 +620,7 @@ mod tests {
         assert_eq!(fiche.focale.as_deref(), Some("150 mm"));
         assert_eq!(fiche.decalage.as_deref(), Some("+01:00"));
         assert_eq!(fiche.orientation, Some(1));
+        assert_eq!(fiche.serie.as_deref(), Some("403022001227"));
         assert_eq!(
             fiche.objectif.as_deref(),
             Some("150-600mm F5-6.3 DG OS HSM | Contemporary 015"),

@@ -218,6 +218,17 @@ button:hover { background: rgba(255, 255, 255, 0.12); }
   opacity: 0.5;
 }
 
+/* La place dans la salve, à côté du rang dans le dossier : c'est le même
+   genre d'information, et l'œil les lit d'un seul mouvement. */
+.burst {
+  padding: 2px 8px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
 .counts { display: flex; gap: 16px; font-size: 12px; color: var(--dim); }
 .count b { font-variant-numeric: tabular-nums; color: var(--ink); }
 .count.keep b { color: var(--keep); }

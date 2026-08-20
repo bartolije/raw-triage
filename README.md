@@ -49,6 +49,21 @@ horaire qu'il déclare. Ce décalage s'est révélé faux sur les fichiers d'ess
 réglage d'heure d'été oublié — alors que l'heure elle-même était juste, et rien
 dans le fichier ne permet de savoir de quel côté est l'erreur.
 
+## Les salves
+
+À quarante images par seconde, on ne juge pas des photos mais des séries. Les
+prises séparées de moins d'une seconde forment une salve, dont la place est
+rappelée en haut (« salve 3/17 »). `]` et `[` sautent de l'une à l'autre, et
+`↵` retient l'image affichée en écartant tout le reste de sa salve — le tout se
+défaisant d'une seule annulation.
+
+Le seuil d'une seconde est mesuré, non deviné : sur des séries réelles, les
+écarts au sein d'une salve ne dépassent pas un tiers de seconde tandis que deux
+salves sont séparées d'au moins une seconde et huit dixièmes.
+
+Un changement de boîtier rompt la salve, même à quelques centièmes d'intervalle :
+deux appareils suivant la même scène ne forment pas une série continue.
+
 ## Les réglages de prise de vue
 
 Vitesse, focale, sensibilité, ouverture, correction, objectif : sur une seconde
@@ -93,6 +108,8 @@ Les valeurs concordent avec celles d'exiftool sur l'ensemble des photos d'essai.
 | `A` | Afficher ou masquer le collimateur |
 | `I` | Afficher ou masquer les réglages de prise de vue |
 | `N` | Prochaine photo non jugée |
+| `]` `[` | Salve suivante · précédente |
+| `↵` | Retenir celle-ci, écarter le reste de la salve |
 | `S` | Récapitulatif du tri |
 | molette / glisser | Zoom progressif / déplacement |
 | double-clic | Zoom 100 % sur le point visé |
