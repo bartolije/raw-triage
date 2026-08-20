@@ -108,39 +108,24 @@ construction. À traiter en premier.
 Repose sur le socle décrit au point 0 : la date se lit au recensement, une fois
 par fichier, et reste disponible pour le reste de la session.
 
-### 2. Export JPEG en une touche
+### 2. Export — sans objet dans les deux cas d'usage
 
-Écrire dans `_export/` de quoi publier directement.
+**Écarté après examen.** Il n'y a rien à exporter, quel que soit le réglage de
+prise de vue :
 
-**Deux chemins, selon la façon de photographier — et le premier rend ce point
-presque gratuit.**
+- en prise de vue simultanée, le JPEG du boîtier accompagne déjà le RAW ; une
+  photo retenue a son JPEG à côté d'elle, prêt à être publié ;
+- en RAW seul, les photos retenues passent par un logiciel de développement,
+  qui produit les fichiers finaux.
 
-En prise de vue simultanée RAW et JPEG, le JPEG du boîtier est déjà là, à côté
-du RAW. Vérifié sur les fichiers réels : il porte un segment de métadonnées
-complet — date, orientation, exposition — et pèse trois fois l'aperçu embarqué,
-donc il est de meilleure qualité. Exporter revient alors à le copier. Rien à
-fabriquer.
+Ce point portait le seul chantier conséquent d'avant le départ — la fabrication
+d'un segment de métadonnées pour un aperçu extrait, ce dernier n'en contenant
+aucun. Il disparaît avec lui.
 
-Sans JPEG du boîtier, il faut extraire l'aperçu pleine résolution et lui
-fabriquer un segment de métadonnées, comme décrit ci-dessous. C'est le seul
-chantier conséquent de ce rang : à arbitrer contre le coût d'occupation des
-cartes mémoire, la prise de vue simultanée doublant presque le volume.
-
-**Point bloquant vérifié.** Le flux extrait d'un CR3 ne contient que ses tables
-de quantification et de Huffman, son en-tête de trame, puis les données
-comprimées. **Aucun segment APP1, donc aucune métadonnée** : ni date, ni
-orientation, ni position. Exporté tel quel, le fichier n'a pas de date de prise
-de vue et se placerait n'importe où sur une frise chronologique.
-
-Il faut donc fabriquer un segment APP1. Plutôt que de fusionner les blocs de
-métadonnées du CR3 — deux structures TIFF distinctes dont il faudrait recalculer
-tous les renvois — il est plus simple d'en écrire un depuis rien, avec les seules
-étiquettes utiles : date de prise de vue, orientation, marque, modèle, position
-si elle existe. Les valeurs viennent du socle du point 0, qui lit déjà les deux
-blocs concernés.
-
-L'orientation compte autant que la date : sans elle, les photos verticales
-sortiraient couchées.
+À rouvrir seulement s'il fallait publier depuis un RAW seul sans passer par un
+développement, ce qui ne correspond à aucun usage prévu. Le nécessaire est
+consigné plus haut, et une recopie des métadonnées d'un fichier vers l'autre
+suffirait, sans code dédié.
 
 ### 3. Grouper par rafale
 
@@ -183,8 +168,12 @@ de valeur.
 ### 5. Un troisième état : la sélection
 
 Garder n'est pas choisir. Le soir : garder pour l'archive, sélectionner les deux
-ou trois images du jour. Puis une revue des seules sélections, et un export
-groupé — ce qui rejoint le point 2.
+ou trois images du jour, puis une revue des seules sélections.
+
+**À sacrifier en premier si le temps manque.** Un tri réel a retenu trois photos
+sur vingt-et-une, soit moins de quinze pour cent. À ce rythme, une journée de
+trois cents photos en laisse une quarantaine : y retrouver les deux ou trois à
+publier reste un second passage rapide, que ce point ne fait qu'abréger.
 
 ## Tier 2 — si le temps le permet
 
