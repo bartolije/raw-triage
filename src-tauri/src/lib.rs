@@ -7,6 +7,8 @@
 //! reconstruire 24 millions de pixels.
 
 mod afpoint;
+#[cfg(test)]
+mod echantillons;
 mod extract;
 mod session;
 
