@@ -20,6 +20,45 @@ Rien à coder, mais sans ça le reste ne servira à rien.
 
 ## Tier 1 — avant le départ
 
+### 0. Le socle : lire les métadonnées une fois, les garder
+
+Les trois points suivants — classer par date, afficher les données de prise de
+vue, exporter un JPEG utilisable — lisent les mêmes blocs du même fichier. Les
+traiter séparément produirait trois lecteurs jetables.
+
+Il y a déjà de quoi être vigilant : le parcours du conteneur et la lecture des
+structures TIFF existent en deux exemplaires, dans le repérage des aperçus et
+dans la lecture du collimateur. Un troisième usage justifie de mettre ce socle
+en commun d'abord, puis d'écrire au-dessus un seul module de métadonnées.
+
+**Deux blocs à lire, pas un.** Vérifié sur les fichiers d'essai :
+
+| Bloc | Ce qu'il porte | Pour quoi |
+|---|---|---|
+| `CMT1` | orientation, marque, modèle | export |
+| `CMT2` | date et fraction de seconde, vitesse, ouverture, sensibilité, focale, correction | tri, rafales, affichage |
+| `CMT3` | collimateur autofocus | déjà lu |
+
+L'orientation vit dans `CMT1`, pas dans `CMT2` : un module qui ne viserait que
+le second exporterait des photos verticales couchées — le défaut même qu'on veut
+éviter.
+
+**Garder ce qui a été lu.** Chaque affichage rouvre aujourd'hui le fichier et
+refait l'analyse, trois à quatre fois par photo. C'était sans conséquence tant
+qu'on n'y touchait que la photo courante ; ça cesse de l'être dès qu'on lit les
+métadonnées des trois mille images au recensement. Un cache par photo dans la
+session — métadonnées, position des aperçus, collimateur — sert les quatre
+points d'un coup et supprime ces relectures.
+
+**Prévoir le coût du recensement.** Quelques centaines de microsecondes par
+fichier sur disque interne, mais sur un disque externe au camp la latence
+domine : trois mille ouvertures peuvent demander plusieurs secondes. Le
+recensement se parallélise sans difficulté, chaque fichier étant indépendant.
+
+Entre paralléliser et afficher avant d'avoir trié, préférer paralléliser : voir
+l'ordre des photos se réorganiser en cours de tri serait plus déroutant que
+d'attendre une seconde à l'ouverture.
+
 ### 1. Classer par date de prise de vue, non par nom de fichier
 
 **Vérifié, et c'est un défaut réel dès aujourd'hui.** Avec deux boîtiers, l'ordre
@@ -31,9 +70,8 @@ désordre.
 C'est un prérequis du groupement par rafale, qui serait sinon faux par
 construction. À traiter en premier.
 
-Suppose de lire la date de chaque fichier au recensement : une ouverture par
-photo, quelques centaines de microsecondes, soit une fraction de seconde sur
-trois mille images.
+Repose sur le socle décrit au point 0 : la date se lit au recensement, une fois
+par fichier, et reste disponible pour le reste de la session.
 
 ### 2. Export JPEG en une touche
 
@@ -50,7 +88,8 @@ Il faut donc fabriquer un segment APP1. Plutôt que de fusionner les blocs de
 métadonnées du CR3 — deux structures TIFF distinctes dont il faudrait recalculer
 tous les renvois — il est plus simple d'en écrire un depuis rien, avec les seules
 étiquettes utiles : date de prise de vue, orientation, marque, modèle, position
-si elle existe. Les valeurs se lisent là où le collimateur est déjà lu.
+si elle existe. Les valeurs viennent du socle du point 0, qui lit déjà les deux
+blocs concernés.
 
 L'orientation compte autant que la date : sans elle, les photos verticales
 sortiraient couchées.
@@ -76,8 +115,9 @@ Vitesse, ouverture, sensibilité, focale, correction d'exposition. Juger un flou
 au 600 mm sans savoir si l'on était au 1/250 ou au 1/2500, c'est deviner : la
 vitesse dit si le flou vient du bougé, la sensibilité si le grain est normal.
 
-Les valeurs sont dans le même bloc que le collimateur, déjà atteint et déjà
-analysé. Peu de code, beaucoup de valeur.
+Les valeurs viennent du socle du point 0. Une fois celui-ci en place, il ne
+reste que les étiquettes à lire et l'affichage à écrire : peu de code, beaucoup
+de valeur.
 
 ### 5. Un troisième état : la sélection
 
