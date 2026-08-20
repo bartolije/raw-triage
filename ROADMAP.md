@@ -18,9 +18,13 @@ Rien à coder, mais sans ça le reste ne servira à rien.
   les fichiers R6 et R6 Mark II d'une même série. Tout classement chronologique,
   et donc tout groupement par rafale, en dépend.
 
+> **État au 20 août 2026** : le socle, le classement chronologique et
+> l'affichage des réglages sont en place. Restent le groupement par rafale et
+> la sélection.
+
 ## Tier 1 — avant le départ
 
-### 0. Le socle : lire les métadonnées une fois, les garder
+### 0. Le socle : lire les métadonnées une fois, les garder — FAIT
 
 Les trois points suivants — classer par date, afficher les données de prise de
 vue, exporter un JPEG utilisable — lisent les mêmes blocs du même fichier. Les
@@ -94,7 +98,7 @@ groupées par rafale ou réduites aux sélections, c'est-à-dire réordonnées o
 filtrées. **Les désigner par un identifiant stable plutôt que par un rang est un
 préalable à ces deux points**, faute de quoi le même défaut réapparaîtra là.
 
-### 1. Classer par date de prise de vue, non par nom de fichier
+### 1. Classer par date de prise de vue, non par nom de fichier — FAIT
 
 **Vérifié, et c'est un défaut réel dès aujourd'hui.** Avec deux boîtiers, l'ordre
 alphabétique entrelace les séries et détruit la chronologie : sur les fichiers
@@ -152,7 +156,7 @@ le plus petit écart observé entre rafales n'est pas si loin. À cadence élev�
 les écarts internes tomberaient vers vingt-cinq millisecondes, ce qui élargit
 encore la marge. À rendre ajustable malgré tout.
 
-### 4. Afficher les données de prise de vue
+### 4. Afficher les données de prise de vue — FAIT
 
 Vitesse, ouverture, sensibilité, focale, correction d'exposition. Pour
 l'objectif, lire le nom qu'il déclare lui-même plutôt que la table de

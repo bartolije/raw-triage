@@ -34,6 +34,27 @@ Formats gérés : CR3 et CR2 (Canon), et les RAW à conteneur TIFF — ARW, NEF,
 DNG, ORF, RW2… Les CR3 passent par leur conteneur ISO BMFF, les autres par
 leurs répertoires TIFF.
 
+## L'ordre des photos
+
+Les photos sont classées par **instant de prise de vue**, non par nom de
+fichier. Avec deux boîtiers, l'ordre des noms entrelace les séries et n'a aucun
+rapport avec la chronologie.
+
+Les instants sont lus à l'ouverture, plusieurs fichiers de front, et l'ordre est
+figé avant tout affichage. Les photos dont la date ne se lit pas ferment la
+liste plutôt que de l'ouvrir.
+
+L'heure retenue est celle qu'affiche le boîtier, sans appliquer le décalage
+horaire qu'il déclare. Ce décalage s'est révélé faux sur les fichiers d'essai —
+réglage d'heure d'été oublié — alors que l'heure elle-même était juste, et rien
+dans le fichier ne permet de savoir de quel côté est l'erreur.
+
+## Les réglages de prise de vue
+
+Vitesse, focale, sensibilité, ouverture, correction, objectif : sur une seconde
+ligne, sous le nom de la photo. La vitesse et la focale seules sortent du gris,
+parce que c'est leur rapport qui dit si un flou vient du bougé.
+
 ## Le collimateur autofocus
 
 Au long télé, le sujet occupe une petite part du cadre. Arriver au zoom 100 %
@@ -70,6 +91,9 @@ Les valeurs concordent avec celles d'exiftool sur l'ensemble des photos d'essai.
 | `Z` | Zoom 100 % sur le collimateur — un pixel d'image par pixel d'écran |
 | `0` | Ajuster à l'écran |
 | `A` | Afficher ou masquer le collimateur |
+| `I` | Afficher ou masquer les réglages de prise de vue |
+| `N` | Prochaine photo non jugée |
+| `S` | Récapitulatif du tri |
 | molette / glisser | Zoom progressif / déplacement |
 | double-clic | Zoom 100 % sur le point visé |
 | `U` `⌘Z` | Annuler le dernier verdict |
