@@ -119,7 +119,7 @@ Les valeurs concordent avec celles d'exiftool sur l'ensemble des photos d'essai.
 | `S` | Récapitulatif du tri |
 | molette / glisser | Zoom progressif / déplacement |
 | double-clic | Zoom 100 % sur le point visé |
-| `U` `⌘Z` | Annuler le dernier verdict |
+| `U` `⌘Z` | Annuler le dernier geste — une salve entière compte pour un |
 | `F` | Plein écran |
 | `R` | Révéler dans le Finder |
 | `⌘O` | Ouvrir un autre dossier |
