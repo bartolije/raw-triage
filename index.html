@@ -33,19 +33,20 @@
         <span id="verdictBadge" class="verdict" hidden></span>
         <!-- Place dans la salve, tue pour une photo isolée -->
         <span id="burst" class="burst" hidden></span>
-        <span id="zoomLabel" class="badge" hidden></span>
         <span id="quality" class="badge dim" hidden>aperçu</span>
-        <!-- Réglages de prise de vue : deuxième ligne de la barre, sous
-             l'identité de la photo qu'ils décrivent -->
-        <div id="shot" class="shot" hidden>
-          <span id="shotSpeed" class="lead"></span>
-          <span id="shotFocal" class="lead"></span>
-          <span id="shotIso"></span>
-          <span id="shotAperture"></span>
-          <span id="shotBias"></span>
-          <span id="shotLens" class="lens"></span>
-        </div>
       </header>
+
+      <!-- Réglages de prise de vue : en colonne, sur l'image, là où le regard
+           revient sans quitter le sujet -->
+      <div id="shot" class="shot" hidden>
+        <span id="shotSpeed"></span>
+        <span id="shotFocal"></span>
+        <span id="shotAperture"></span>
+        <span id="shotIso"></span>
+        <span id="shotBias" class="minor"></span>
+        <span id="shotZoom" class="zoom"></span>
+        <span id="shotLens" class="minor lens"></span>
+      </div>
 
       <footer id="bottombar" class="bar bottom">
         <div class="counts">

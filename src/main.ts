@@ -99,7 +99,6 @@ const screenLayer = el<HTMLImageElement>("screen");
 const fullLayer = el<HTMLImageElement>("full");
 const nameLabel = el<HTMLElement>("name");
 const positionLabel = el<HTMLElement>("position");
-const zoomLabel = el<HTMLElement>("zoomLabel");
 const qualityLabel = el<HTMLElement>("quality");
 const keptCount = el<HTMLElement>("keptCount");
 const pickCount = el<HTMLElement>("pickCount");
@@ -118,9 +117,10 @@ const shotLine = el<HTMLElement>("shot");
 const shotFields = {
   speed: el<HTMLElement>("shotSpeed"),
   focal: el<HTMLElement>("shotFocal"),
-  iso: el<HTMLElement>("shotIso"),
   aperture: el<HTMLElement>("shotAperture"),
+  iso: el<HTMLElement>("shotIso"),
   bias: el<HTMLElement>("shotBias"),
+  zoom: el<HTMLElement>("shotZoom"),
   lens: el<HTMLElement>("shotLens"),
 };
 
@@ -372,13 +372,16 @@ async function keepOnly() {
 function paintShot() {
   const shot = photos[current]?.shot ?? {};
   const valeurs: [HTMLElement, string | undefined][] = [
+    // La vitesse et la focale d'abord : c'est leur rapport qui tranche au
+    // téléobjectif, le reste ne fait que compléter.
     [shotFields.speed, shot.vitesse],
     [shotFields.focal, shot.focale],
-    [shotFields.iso, shot.sensibilite ? `ISO ${shot.sensibilite}` : undefined],
     [shotFields.aperture, shot.ouverture],
+    [shotFields.iso, shot.sensibilite ? `ISO ${shot.sensibilite}` : undefined],
     // Une correction nulle n'apprend rien : on ne l'affiche que si la molette
     // a réellement été tournée.
     [shotFields.bias, shot.correction],
+    [shotFields.zoom, grossissement()],
     [shotFields.lens, shot.objectif],
   ];
 
@@ -391,6 +394,17 @@ function paintShot() {
   // Une ligne vide vaut mieux qu'une ligne de tirets : sur un fichier dont on
   // n'a rien pu lire, elle disparaît.
   shotLine.hidden = !showShot || renseignes === 0;
+}
+
+/** Le grossissement courant, dit en clair.
+ *
+ *  Toujours renseigné, même à l'image ajustée : une ligne qui apparaît et
+ *  disparaît ferait sauter tout le bloc à chaque agrandissement.
+ */
+function grossissement(): string {
+  if (zoom <= 1.01) return "ajusté";
+  const pourcent = Math.round((zoom / pixelPerfectZoom()) * 100);
+  return `${pourcent} %`;
 }
 
 function toggleShot() {
@@ -513,14 +527,10 @@ function applyTransform() {
   // Compenser l'échelle pour que les traits gardent leur épaisseur apparente.
   afLayer.style.setProperty("--stroke", `${1.5 / zoom}px`);
 
-  const showing = zoom > 1.01;
   canvas.classList.toggle("pixelated", zoom >= pixelPerfectZoom() * 0.99);
-  zoomLabel.hidden = !showing;
-  if (showing) {
-    // Rapporté au pixel physique : 100 % = un pixel d'image par pixel d'écran.
-    const percent = Math.round((zoom / pixelPerfectZoom()) * 100);
-    zoomLabel.textContent = `${percent} %`;
-  }
+  // Le grossissement se lit avec les autres réglages : il change sans qu'on
+  // change de photo, donc il se rafraîchit ici et non à l'affichage.
+  shotFields.zoom.textContent = grossissement();
 }
 
 /** Empêche l'image de se décoller des bords : on ne pane que dans la matière. */

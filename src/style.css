@@ -129,14 +129,7 @@ button:hover { background: rgba(255, 255, 255, 0.12); }
   transition: opacity 200ms ease;
   pointer-events: none;
 }
-/* Deux lignes dans la barre haute : l'identité de la photo, puis ses
-   réglages. Un élément large de cent pour cent s'installe forcément seul sur
-   sa ligne, ce qui laisse intact le placement à droite des badges. */
-.bar.top {
-  top: 0;
-  flex-wrap: wrap;
-  row-gap: 3px;
-}
+.bar.top { top: 0; }
 .bar.bottom {
   bottom: 0;
   top: auto;
@@ -191,38 +184,55 @@ button:hover { background: rgba(255, 255, 255, 0.12); }
 }
 .badge.dim { margin-left: 0; color: var(--dim); }
 
-/* Les réglages de prise de vue. Chiffres à chasse fixe : dans une rafale seules
-   la vitesse et la focale changent, et sans cela toute la ligne se déplacerait
-   d'une image à l'autre. */
+/* Les réglages de prise de vue, en colonne sur le bord gauche de l'image.
+   Une valeur par ligne se lit d'un seul coup d'œil vertical, là où une ligne
+   horizontale oblige à balayer. Le fond translucide est indispensable : le même
+   texte doit rester lisible sur un ciel blanc comme sur un pelage sombre. */
 .shot {
-  flex: 0 0 100%;
+  position: absolute;
+  top: 52px;
+  left: 16px;
   display: flex;
-  align-items: baseline;
-  gap: 12px;
-  font-size: 12px;
-  color: var(--dim);
+  flex-direction: column;
+  gap: 1px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: rgba(10, 10, 12, 0.52);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--line);
+  font-size: 15px;
+  line-height: 1.45;
+  /* Les chiffres gardent la même largeur : dans une salve, seules la vitesse
+     et la focale changent, et la colonne ne doit pas frémir à chaque image. */
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  color: var(--ink);
+  pointer-events: none;
+  transition: opacity 200ms ease;
 }
-/* `display: flex` l'emporte sur la règle du navigateur pour `hidden` : sans
-   cette ligne, masquer la ligne ne la masquerait pas. */
+/* `display: flex` l'emporte sur la règle du navigateur pour `hidden`. */
 .shot[hidden] { display: none; }
+/* Le bloc s'efface avec les barres quand la souris s'immobilise. */
+.stage.idle .shot { opacity: 0; }
 
-/* Au téléobjectif, le flou se juge au rapport entre la vitesse et la focale :
-   ces deux-là sortent du gris, les autres restent du contexte. */
-.shot .lead { color: var(--ink); }
-
-/* L'objectif ne change pas au fil d'une session : il est là pour lever un
-   doute après un changement d'optique, jamais au point de pousser les valeurs. */
+/* Correction et objectif sont du contexte, pas de quoi juger une image. */
+.shot .minor {
+  font-size: 13px;
+  color: var(--dim);
+}
+/* Le grossissement n'est pas une donnée de la photo mais de son affichage :
+   un filet le sépare sans ajouter de mot. */
+.shot .zoom {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--dim);
+}
 .shot .lens {
-  max-width: 26ch;
+  max-width: 24ch;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.shot .lens::before {
-  content: "·";
-  padding-right: 8px;
-  opacity: 0.5;
+  white-space: nowrap;
 }
 
 /* La place dans la salve, à côté du rang dans le dossier : c'est le même
