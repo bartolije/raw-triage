@@ -66,9 +66,14 @@ deux appareils suivant la même scène ne forment pas une série continue.
 
 ## Les réglages de prise de vue
 
-Vitesse, focale, sensibilité, ouverture, correction, objectif : sur une seconde
-ligne, sous le nom de la photo. La vitesse et la focale seules sortent du gris,
-parce que c'est leur rapport qui dit si un flou vient du bougé.
+Vitesse, focale, ouverture, sensibilité, correction, puis le grossissement : en
+colonne sur le bord gauche de l'image, une valeur par ligne. La vitesse et la
+focale viennent en tête, parce que c'est leur rapport qui dit si un flou vient
+du bougé.
+
+Rien ne s'efface tout seul : `I` retire tout l'habillage d'un coup — barres
+comprises — et le remet. Le tri va vite, on décide sur ce qu'on voit, et
+découvrir l'image nue reste l'exception.
 
 ## Le collimateur autofocus
 
@@ -107,7 +112,7 @@ Les valeurs concordent avec celles d'exiftool sur l'ensemble des photos d'essai.
 | `Z` | Zoom 100 % sur le collimateur — un pixel d'image par pixel d'écran |
 | `0` | Ajuster à l'écran |
 | `A` | Afficher ou masquer le collimateur |
-| `I` | Afficher ou masquer les réglages de prise de vue |
+| `I` | Découvrir l'image seule, ou tout réafficher |
 | `N` | Prochaine photo non jugée |
 | `]` `[` | Salve suivante · précédente |
 | `↵` | Retenir celle-ci, écarter le reste de la salve |

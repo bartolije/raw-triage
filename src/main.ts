@@ -154,9 +154,10 @@ let generation = 0;
 /** Zones autofocus de la photo courante. */
 let afPoints: AfPoint[] = [];
 let showAf = true;
-/** Les réglages sont montrés d'emblée : c'est en jugeant un flou qu'on les
- *  veut, et ce moment ne se prévoit pas. */
-let showShot = true;
+/** Tout l'habillage — barres et réglages — est montré d'emblée, et une seule
+ *  touche le retire. Le tri va vite : on décide sur ce qu'on voit, et découvrir
+ *  l'image nue est l'exception, pas le repos. */
+let showChrome = true;
 
 /** Images retenues en vie pour que le WebView garde leur version décodée.
  *
@@ -394,7 +395,9 @@ function paintShot() {
   }
   // Une ligne vide vaut mieux qu'une ligne de tirets : sur un fichier dont on
   // n'a rien pu lire, elle disparaît.
-  shotLine.hidden = !showShot || renseignes === 0;
+  // Une ligne vide vaudrait moins qu'un bloc absent : sur un fichier dont rien
+  // ne se lit, il disparaît.
+  shotLine.hidden = renseignes === 0;
 }
 
 /** Le grossissement courant, dit en clair.
@@ -408,10 +411,10 @@ function grossissement(): string {
   return `${pourcent} %`;
 }
 
-function toggleShot() {
-  showShot = !showShot;
-  paintShot();
-  notify(showShot ? "Réglages affichés" : "Réglages masqués");
+function toggleChrome() {
+  showChrome = !showChrome;
+  stage.classList.toggle("bare", !showChrome);
+  notify(showChrome ? "Informations affichées" : "Image seule");
 }
 
 /** Place les cadres du collimateur sur l'image affichée. */
@@ -856,7 +859,7 @@ window.addEventListener("keydown", (event) => {
       break;
     case "i":
     case "I":
-      toggleShot();
+      toggleChrome();
       break;
     case "]":
       event.preventDefault();
@@ -902,17 +905,6 @@ window.addEventListener("keydown", (event) => {
       break;
   }
 });
-
-// Les barres s'effacent quand la souris est immobile, pour laisser la photo seule.
-let idleTimer: number | undefined;
-function wake() {
-  stage.classList.remove("idle");
-  window.clearTimeout(idleTimer);
-  idleTimer = window.setTimeout(() => stage.classList.add("idle"), 2600);
-}
-window.addEventListener("pointermove", wake);
-window.addEventListener("keydown", wake);
-wake();
 
 window.addEventListener("resize", () => {
   layoutAf();
