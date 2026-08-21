@@ -25,9 +25,15 @@ R6 Mark II. Les autres sont des intentions, pas des certitudes.
 
 > **État au 20 août 2026** : tout le premier rang est en place — socle,
 > classement chronologique, réglages affichés, salves, sélection. L'application
-> a été éprouvée sur deux mille photos : le recensement y prend moins d'une
-> centaine de millisecondes. Reste, du même volume, le seul point faible relevé :
-> la fenêtre se fige pendant ce recensement, ce qui se verra sur un disque lent.
+> a été éprouvée sur deux mille photos, où le recensement prend moins d'une
+> centaine de millisecondes.
+>
+> Le gel de la fenêtre pendant ce recensement, un temps considéré comme le
+> dernier point faible, est **écarté** : il passe inaperçu à l'usage et une
+> ouverture d'une dizaine de secondes serait tolérée, alors que la corriger
+> demanderait de rendre l'ouverture asynchrone — ce qui ouvrirait la course que
+> son caractère synchrone empêche aujourd'hui, un verdict parti pour l'ancien
+> dossier pouvant atterrir dans le nouveau. Mauvais échange.
 
 ## Tier 1 — avant le départ
 

@@ -121,7 +121,6 @@ const shotFields = {
   iso: el<HTMLElement>("shotIso"),
   bias: el<HTMLElement>("shotBias"),
   zoom: el<HTMLElement>("shotZoom"),
-  lens: el<HTMLElement>("shotLens"),
 };
 
 // --- État -------------------------------------------------------------------
@@ -366,6 +365,9 @@ async function keepOnly() {
 
 /** Affiche les réglages de la photo courante.
  *
+ *  L'objectif n'y figure pas : il ne change pas au fil d'une journée, et une
+ *  ligne immuable n'apprend rien.
+ *
  *  Rien n'est demandé au backend : la fiche est arrivée avec la liste, si bien
  *  que changer d'image ne coûte aucune attente.
  */
@@ -382,7 +384,6 @@ function paintShot() {
     // a réellement été tournée.
     [shotFields.bias, shot.correction],
     [shotFields.zoom, grossissement()],
-    [shotFields.lens, shot.objectif],
   ];
 
   let renseignes = 0;

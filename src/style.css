@@ -197,8 +197,8 @@ button:hover { background: rgba(255, 255, 255, 0.12); }
   gap: 1px;
   padding: 12px 16px;
   border-radius: 10px;
-  background: rgba(10, 10, 12, 0.52);
-  backdrop-filter: blur(10px);
+  background: rgba(10, 10, 12, 0.42);
+  backdrop-filter: blur(12px);
   border: 1px solid var(--line);
   font-size: 15px;
   line-height: 1.45;
@@ -207,14 +207,10 @@ button:hover { background: rgba(255, 255, 255, 0.12); }
   font-variant-numeric: tabular-nums;
   color: var(--ink);
   pointer-events: none;
-  transition: opacity 200ms ease;
 }
 /* `display: flex` l'emporte sur la règle du navigateur pour `hidden`. */
 .shot[hidden] { display: none; }
-/* Le bloc s'efface avec les barres quand la souris s'immobilise. */
-.stage.idle .shot { opacity: 0; }
-
-/* Correction et objectif sont du contexte, pas de quoi juger une image. */
+/* La correction est du contexte, pas de quoi juger une image. */
 .shot .minor {
   font-size: 13px;
   color: var(--dim);
@@ -228,12 +224,7 @@ button:hover { background: rgba(255, 255, 255, 0.12); }
   font-size: 13px;
   color: var(--dim);
 }
-.shot .lens {
-  max-width: 24ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+
 
 /* La place dans la salve, à côté du rang dans le dossier : c'est le même
    genre d'information, et l'œil les lit d'un seul mouvement. */
