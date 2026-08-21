@@ -12,6 +12,7 @@ mod conteneur;
 #[cfg(test)]
 mod echantillons;
 mod extract;
+mod import;
 mod metadata;
 mod session;
 
@@ -20,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::http::{Response, StatusCode};
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 
 #[derive(Default)]
 struct AppState {
@@ -198,6 +199,39 @@ fn af_points(state: State<'_, AppState>, index: usize) -> Vec<afpoint::AfPoint> 
     .unwrap_or_default()
 }
 
+/// Les cartes mémoire actuellement montées.
+#[tauri::command]
+fn cards() -> Vec<import::Carte> {
+    import::cartes_disponibles()
+}
+
+/// Copie une carte vers un dossier daté, en annonçant son avancement.
+///
+/// La commande rend la main aussitôt et le travail se poursuit à côté : une
+/// copie de plusieurs minutes ne peut pas retenir l'interface, qui doit
+/// justement en afficher la progression. Rien n'entre ici en concurrence avec
+/// le tri en cours — la copie n'écrit que dans un dossier neuf.
+#[tauri::command]
+fn import_card(app: tauri::AppHandle, source: String, destination: String) {
+    std::thread::spawn(move || {
+        let bilan = import::importer(
+            std::path::Path::new(&source),
+            std::path::Path::new(&destination),
+            |avancement| {
+                let _ = app.emit("import:avancement", avancement);
+            },
+        );
+        match bilan {
+            Ok(import) => {
+                let _ = app.emit("import:termine", import);
+            }
+            Err(erreur) => {
+                let _ = app.emit("import:erreur", format!("Importation impossible : {erreur}"));
+            }
+        }
+    });
+}
+
 /// Dossier indiqué au lancement, s'il y en a un.
 ///
 /// Permet d'ouvrir un tri sans passer par le sélecteur : glisser un dossier sur
@@ -326,7 +360,9 @@ pub fn run() {
             undo,
             photo_path,
             initial_folder,
-            af_points
+            af_points,
+            cards,
+            import_card
         ])
         .register_asynchronous_uri_scheme_protocol("raw", |ctx, request, responder| {
             let app = ctx.app_handle().clone();

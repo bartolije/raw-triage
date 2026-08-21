@@ -1,6 +1,6 @@
 [package]
 name = "raw-triage"
-version = "0.2.0"
+version = "0.3.0"
 description = "Visionneuse de tri rapide pour fichiers RAW"
 edition = "2021"
 rust-version = "1.77"

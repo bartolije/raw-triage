@@ -34,6 +34,27 @@ Formats gérés : CR3 et CR2 (Canon), et les RAW à conteneur TIFF — ARW, NEF,
 DNG, ORF, RW2… Les CR3 passent par leur conteneur ISO BMFF, les autres par
 leurs répertoires TIFF.
 
+## Importer une carte
+
+Trier depuis la carte reviendrait à manipuler l'unique exemplaire des photos
+pendant toute la durée du tri, et laisserait la carte pleine — donc impossible
+à reformater le soir même. Copier d'abord coûte quelques minutes ; c'est le
+prix d'une carte qui repart vide et de photos qui existent à deux endroits.
+
+À l'ouverture, les cartes montées sont proposées d'emblée. L'importation :
+
+- reprend **tout** le contenu de `DCIM`, sans trier sur l'extension — une vidéo
+  qu'on ne saurait pas classer serait perdue au reformatage ;
+- **aplatit** les dossiers du boîtier, en numérotant les homonymes plutôt qu'en
+  écrasant ;
+- ignore les fichiers de service que macOS sème sur les cartes en exFAT — il y
+  en a un par photo ;
+- **vérifie chaque copie** en comparant les tailles, et refuse de dire que la
+  carte peut être reformatée si l'une d'elles diffère ;
+- nomme le dossier d'après le **jour de la prise de vue**, non celui de
+  l'importation : une carte vidée après minuit appartient à la veille ;
+- ouvre le tri dessus une fois terminé.
+
 ## L'ordre des photos
 
 Les photos sont classées par **instant de prise de vue**, non par nom de

@@ -23,10 +23,14 @@ R6 Mark II. Les autres sont des intentions, pas des certitudes.
   vue — ce que le réglage ci-dessus rend maintenant exact. Rien à faire sur le
   terrain, la même information au retour.
 
-> **État au 20 août 2026** : tout le premier rang est en place — socle,
-> classement chronologique, réglages affichés, salves, sélection. L'application
-> a été éprouvée sur deux mille photos, où le recensement prend moins d'une
-> centaine de millisecondes.
+> **État au 21 août 2026** : tout le premier rang est en place — socle,
+> classement chronologique, réglages affichés, salves, sélection — auxquels
+> s'ajoute l'importation d'une carte, montée du troisième rang parce qu'elle
+> répondait à une vraie question : fallait-il trier depuis la carte ? Non, et
+> l'importation rend la copie préalable indolore.
+>
+> L'application a été éprouvée sur deux mille photos, où le recensement prend
+> moins d'une centaine de millisecondes.
 >
 > Le gel de la fenêtre pendant ce recensement, un temps considéré comme le
 > dernier point faible, est **écarté** : il passe inaperçu à l'usage et une
@@ -241,8 +245,14 @@ désigner la meilleure image. C'est le prolongement naturel de tout le reste, ma
 c'est un vrai chantier : décodage partiel en Rust, choix d'une mesure, calibrage.
 Pas à deux semaines d'un départ.
 
-### 12. Mode importation
+### 12. Mode importation — FAIT
 
-Carte mémoire vers dossier daté, avec vérification de copie, puis ouverture
-directe du tri. Supprime la seule étape encore manuelle, et évite de trier
-depuis la carte — ce que l'application déconseille aujourd'hui par écrit.
+Fait, et remonté du troisième rang : la question « faut-il trier depuis la
+carte ? » s'est posée pour de bon. La réponse est non — la carte est l'unique
+exemplaire pendant tout le tri, et elle resterait pleine, donc impossible à
+reformater le soir même. Le gain n'aurait été que de quelques minutes de copie.
+
+L'importation rend cette copie indolore : elle reprend tout le contenu, aplatit
+les dossiers du boîtier, écarte les fichiers de service semés sur les cartes en
+exFAT, vérifie chaque copie par sa taille, nomme le dossier d'après le jour de
+la prise de vue, et ouvre le tri dessus.

@@ -11,6 +11,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { listen } from "@tauri-apps/api/event";
 
 type Verdict = "pending" | "keep" | "pick" | "reject";
 
@@ -58,6 +59,29 @@ interface Progress {
   picked: number;
   rejected: number;
   pending: number;
+}
+
+/** Une carte mémoire montée. */
+interface Carte {
+  chemin: string;
+  nom: string;
+  fichiers: number;
+  octets: number;
+}
+
+interface Avancement {
+  faits: number;
+  total: number;
+  octetsFaits: number;
+  octetsTotal: number;
+  fichier: string;
+}
+
+interface Import {
+  dossier: string;
+  copies: number;
+  octets: number;
+  echecs: string[];
 }
 
 interface Grouped {
@@ -112,6 +136,8 @@ const afLayer = el<HTMLElement>("afLayer");
 const folderLabel = el<HTMLElement>("folder");
 const verdictBadge = el<HTMLElement>("verdictBadge");
 const summary = el<HTMLElement>("summary");
+const cardList = el<HTMLElement>("cards");
+const importing = el<HTMLElement>("importing");
 const burstBadge = el<HTMLElement>("burst");
 const shotLine = el<HTMLElement>("shot");
 const shotFields = {
@@ -175,6 +201,77 @@ const WARM_LIMITS = { screen: 24, full: 5 } as const;
 const LARGEUR_PLEINE_MINIMALE = 1600;
 
 type Level = "screen" | "full";
+
+// --- Importation d'une carte ------------------------------------------------
+
+const gigaoctets = (octets: number) => `${(octets / 1e9).toFixed(1)} Go`;
+
+/** Propose les cartes montées, avant même le sélecteur de dossier.
+ *
+ *  Copier prend quelques minutes, mais laisse la carte prête à être reformatée
+ *  et les photos à deux endroits. C'est le geste attendu au retour du terrain.
+ */
+async function listCards() {
+  const cartes = await invoke<Carte[]>("cards").catch(() => []);
+  cardList.replaceChildren();
+  cardList.hidden = cartes.length === 0;
+
+  for (const carte of cartes) {
+    const bouton = document.createElement("button");
+    bouton.className = "card";
+    bouton.innerHTML = "";
+    const nom = document.createElement("b");
+    nom.textContent = `Importer « ${carte.nom} »`;
+    const detail = document.createElement("span");
+    detail.textContent = `${carte.fichiers} fichiers · ${gigaoctets(carte.octets)}`;
+    bouton.append(nom, detail);
+    bouton.addEventListener("click", () => void importCard(carte));
+    cardList.append(bouton);
+  }
+}
+
+async function importCard(carte: Carte) {
+  const destination = await open({
+    directory: true,
+    multiple: false,
+    title: "Où copier les photos ?",
+  });
+  if (typeof destination !== "string") return;
+
+  cardList.hidden = true;
+  importing.hidden = false;
+  el<HTMLElement>("importLabel").textContent = `Copie de « ${carte.nom} »…`;
+  el<HTMLElement>("importFile").textContent = "";
+
+  await invoke("import_card", { source: carte.chemin, destination });
+}
+
+/** Suit la copie, qui se poursuit hors de l'interface. */
+void listen<Avancement>("import:avancement", ({ payload }) => {
+  const part = payload.octetsTotal === 0 ? 0 : (payload.octetsFaits / payload.octetsTotal) * 100;
+  el<HTMLElement>("importBar").style.width = `${part}%`;
+  el<HTMLElement>("importLabel").textContent =
+    `Copie : ${payload.faits} / ${payload.total} fichiers · ${gigaoctets(payload.octetsFaits)}`;
+  el<HTMLElement>("importFile").textContent = payload.fichier;
+});
+
+void listen<Import>("import:termine", ({ payload }) => {
+  importing.hidden = true;
+  if (payload.echecs.length > 0) {
+    // Un écart interdit de reformater la carte : il doit se voir, pas se
+    // deviner dans un coin.
+    notify(`${payload.echecs.length} fichier(s) mal copié(s) — ne formatez pas la carte`);
+  } else {
+    notify(`${payload.copies} fichiers copiés · la carte peut être reformatée`);
+  }
+  void openFolder(payload.dossier);
+});
+
+void listen<string>("import:erreur", ({ payload }) => {
+  importing.hidden = true;
+  void listCards();
+  notify(payload);
+});
 
 // --- Ouverture d'un dossier -------------------------------------------------
 
@@ -917,6 +1014,8 @@ el<HTMLButtonElement>("closeHelp").addEventListener("click", toggleHelp);
 el<HTMLButtonElement>("sumClose").addEventListener("click", () => (summary.hidden = true));
 el<HTMLButtonElement>("sumReveal").addEventListener("click", () => void revealKept());
 el<HTMLButtonElement>("sumGroup").addEventListener("click", () => void groupSelection());
+
+void listCards();
 
 // Un dossier fourni au lancement ouvre le tri sans passer par le sélecteur.
 void invoke<string | null>("initial_folder").then((folder) => {

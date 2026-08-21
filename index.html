@@ -12,7 +12,17 @@
       <h1>Tri RAW</h1>
       <p class="tagline">Premier tri rapide, sans dématriçage et sans réseau.</p>
       <button id="choose" class="primary">Choisir un dossier…</button>
+      <!-- Copier avant de trier : la carte doit repartir vide, et les photos
+           exister à deux endroits -->
+      <div id="cards" class="cards" hidden></div>
       <p class="hint">ou déposez un dossier dans la fenêtre</p>
+
+      <!-- Avancement de la copie, qui dure plusieurs minutes -->
+      <div id="importing" class="importing" hidden>
+        <p id="importLabel" class="tagline"></p>
+        <div class="progress wide"><div id="importBar" class="progressFill"></div></div>
+        <p id="importFile" class="hint"></p>
+      </div>
     </section>
 
     <!-- Vue de tri -->
