@@ -114,6 +114,11 @@ La zone épouse le sujet détecté : mesurée entre 3,6 % et 16 % de la largeur 
 l'image selon les fichiers, et pas toujours carrée. Ce n'est donc pas un
 collimateur ponctuel mais l'emprise de ce que le boîtier a reconnu.
 
+Seules les zones ayant **accroché** sont dessinées. Dans les modes à
+collimateur étendu, le boîtier décrit toute la grille du capteur — plusieurs
+centaines de zones dont une seule a fait le point : les tracer toutes
+couvrirait la photo d'un quadrillage.
+
 > Ce repère indique où le boîtier a **visé**, pas si la photo est **nette**.
 > À 600 mm, l'œil peut être pile sous le collimateur et l'image floue de bougé.
 > C'est un point de départ pour le regard, pas un verdict.

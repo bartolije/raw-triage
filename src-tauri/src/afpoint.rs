@@ -40,6 +40,11 @@ pub fn af_points(data: &[u8]) -> Vec<AfPoint> {
 
 const TAG_AF_INFO2: u16 = 0x0026;
 
+/// Au-delà de ce nombre, des zones dont aucune n'a accroché ne sont plus une
+/// indication mais un quadrillage : les modes à collimateur unique en déclarent
+/// une poignée, les modes étendus plusieurs centaines.
+const ZONES_SANS_ACCROCHE: usize = 4;
+
 fn lire_af_info(notes: &[u8]) -> Option<Vec<AfPoint>> {
     let vue = Vue::sur(notes);
     let (ordre, premier) = entete_tiff(vue)?;
@@ -71,6 +76,7 @@ fn lire_af_info(notes: &[u8]) -> Option<Vec<AfPoint>> {
     let masque = ys + points;
 
     let mut trouves = Vec::new();
+    let mut accrochees = 0;
     for p in 0..valides.min(points) {
         let (Some(x), Some(y), Some(w), Some(h)) =
             (valeur(xs + p), valeur(ys + p), valeur(largeurs + p), valeur(hauteurs + p))
@@ -78,6 +84,9 @@ fn lire_af_info(notes: &[u8]) -> Option<Vec<AfPoint>> {
 
         // Un mot de seize bits par groupe de seize zones.
         let in_focus = valeur(masque + p / 16).map(|mot| mot & (1 << (p % 16)) != 0).unwrap_or(false);
+        if in_focus {
+            accrochees += 1;
+        }
 
         trouves.push(AfPoint {
             // L'origine est au centre de l'image, l'axe vertical orienté vers le
@@ -88,6 +97,18 @@ fn lire_af_info(notes: &[u8]) -> Option<Vec<AfPoint>> {
             height: h as f32 / hauteur_cadre,
             in_focus,
         });
+    }
+    // Le nombre de zones décrites n'est pas celui des zones actives : en
+    // expansion du collimateur, le boîtier en énumère plusieurs centaines dont
+    // une seule a fait le point. Les dessiner toutes couvrirait l'image d'une
+    // grille et masquerait justement ce qu'on cherche à juger.
+    if accrochees > 0 {
+        trouves.retain(|zone| zone.in_focus);
+    } else if trouves.len() > ZONES_SANS_ACCROCHE {
+        // Aucune n'a accroché et elles sont trop nombreuses : ne rien montrer
+        // dit la vérité — le boîtier n'a pas fait le point — là où une grille
+        // laisserait croire le contraire.
+        trouves.clear();
     }
     Some(trouves)
 }
@@ -148,8 +169,13 @@ mod tests {
             accroches: vec![0b101],
             valides: 3,
         });
-        let etats: Vec<bool> = af_points(&f).iter().map(|z| z.in_focus).collect();
-        assert_eq!(etats, vec![true, false, true]);
+        // Deux zones sur trois ont accroché : seules celles-là sont rendues,
+        // et le masque désigne bien la première et la troisième.
+        let rendues = af_points(&f);
+        assert_eq!(rendues.len(), 2);
+        assert!(proche(rendues[0].x, (3000.0 - 100.0) / 6000.0));
+        assert!(proche(rendues[1].x, (3000.0 + 100.0) / 6000.0));
+        assert!(rendues.iter().all(|z| z.in_focus));
     }
 
     #[test]
@@ -163,10 +189,11 @@ mod tests {
             accroches: vec![0x0000, 0x0001],
             valides: 17,
         });
-        let etats: Vec<bool> = af_points(&f).iter().map(|z| z.in_focus).collect();
-        assert_eq!(etats.len(), 17);
-        assert!(!etats[..16].iter().any(|e| *e), "premier mot à zéro");
-        assert!(etats[16], "la dix-septième zone lit le second mot");
+        // Le premier mot est à zéro : seule la dix-septième zone a accroché,
+        // et c'est elle seule qui doit être rendue.
+        let rendues = af_points(&f);
+        assert_eq!(rendues.len(), 1, "le second mot du masque est bien lu");
+        assert!(proche(rendues[0].x, (3000.0 + 16.0) / 6000.0));
     }
 
     #[test]
@@ -228,5 +255,88 @@ mod tests {
         let mut f = ftyp();
         f.extend(notes);
         assert_eq!(af_points(&f).len(), 1);
+    }
+
+    #[test]
+    fn seules_les_zones_accrochees_sont_rendues() {
+        // Expansion du collimateur : le boîtier décrit toute la grille du
+        // capteur, dont une seule zone a fait le point.
+        let mut zones = Vec::new();
+        for rang in 0..40i16 {
+            zones.push((rang * 100 - 2000, 0, 120, 120));
+        }
+        let mut accroches = vec![0u16; 3];
+        accroches[1] = 1 << 5; // la vingt-et-unième zone
+
+        let f = cr3_avec_collimateur(&AfInfo2 {
+            cadre: (6000, 4000),
+            zones,
+            accroches,
+            valides: 40,
+        });
+
+        let rendues = af_points(&f);
+        assert_eq!(rendues.len(), 1, "une grille entière ne doit pas être dessinée");
+        assert!(rendues[0].in_focus);
+        // La vingt-et-unième zone est à l'abscisse 100 dans un cadre de 6000.
+        assert!(proche(rendues[0].x, (3000.0 + 100.0) / 6000.0));
+    }
+
+    #[test]
+    fn une_grille_sans_accroche_ne_montre_rien() {
+        let zones: Vec<_> = (0..40i16).map(|r| (r * 100 - 2000, 0, 120, 120)).collect();
+        let f = cr3_avec_collimateur(&AfInfo2 {
+            cadre: (6000, 4000),
+            zones,
+            accroches: vec![0u16; 3],
+            valides: 40,
+        });
+        assert!(
+            af_points(&f).is_empty(),
+            "un quadrillage laisserait croire que le point est fait"
+        );
+    }
+
+    #[test]
+    fn une_zone_unique_sans_accroche_reste_visible() {
+        // Les modes à collimateur unique ne marquent pas toujours l'accroche :
+        // la zone reste la meilleure indication disponible.
+        let f = cr3_avec_collimateur(&AfInfo2 {
+            cadre: (6000, 4000),
+            zones: vec![(600, 400, 200, 200)],
+            accroches: vec![0],
+            valides: 1,
+        });
+        assert_eq!(af_points(&f).len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod essai_carte {
+    use super::*;
+
+    /// Contrôle sur des photos réelles. Lancé à la demande.
+    #[test]
+    #[ignore]
+    fn compter_les_zones_affichees() {
+        let Ok(dossier) = std::env::var("RAW_TRIAGE_DOSSIER") else {
+            return;
+        };
+        let mut fichiers: Vec<_> = std::fs::read_dir(&dossier)
+            .expect("dossier")
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cr3")))
+            .collect();
+        fichiers.sort();
+
+        let mut par_nombre = std::collections::BTreeMap::new();
+        for chemin in &fichiers {
+            let data = std::fs::read(chemin).expect("lecture");
+            *par_nombre.entry(af_points(&data).len()).or_insert(0) += 1;
+        }
+        println!("{} photos", fichiers.len());
+        for (zones, combien) in par_nombre {
+            println!("  {combien} photo(s) affichent {zones} zone(s)");
+        }
     }
 }
