@@ -236,6 +236,27 @@ La fonction existait et a été retirée faute d'être reliée à l'interface. U
 pour rattraper un dossier trié par erreur — avec une confirmation, puisqu'elle
 déplace tout.
 
+### 13. Proposer les mises à jour — FAIT
+
+Au lancement, l'application lit la dernière version publiée sur GitHub — la
+redirection de `releases/latest` suffit, sans API ni jeton, le dépôt étant
+passé public le 23 août 2026 — et propose un bandeau quand elle est en retard.
+
+Le point décisif n'est pas la vérification, c'est le téléchargement : fait par
+l'application et non par un navigateur, le `.dmg` ne porte pas l'attribut de
+quarantaine, et Gatekeeper l'accepte sans le `xattr` qui s'imposait à chaque
+installation. Mettre à jour se résume à : bandeau → Télécharger → glisser dans
+Applications.
+
+Hors connexion — le cas d'usage même de l'application — la vérification
+s'éteint en silence : pas de bandeau, pas d'erreur, rien qui retienne le tri.
+
+**Écarté pour l'instant, à réexaminer après le voyage** : la mise à jour
+in-app complète (`tauri-plugin-updater` — clés de signature à garder, CI de
+release, artefacts dédiés : trop de machinerie à dix jours d'un départ) et la
+signature Apple (99 €/an, qui ne se justifierait que si l'application trouvait
+un public au-delà de ses deux Mac).
+
 ## Tier 3 — après le voyage
 
 ### 11. Note de netteté automatique

@@ -233,12 +233,29 @@ Copiez le `.dmg`, glissez l'appli dans Applications. Aucune dépendance à
 installer : le binaire est natif et l'interface utilise le moteur de rendu de
 macOS.
 
-L'application n'étant pas signée, macOS la bloque au premier lancement. Une fois
-pour toutes :
+L'application n'étant pas signée par Apple, macOS bloque au premier lancement
+une copie téléchargée **par un navigateur** — c'est lui qui pose l'attribut de
+quarantaine. Une fois, pour cette installation :
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/RawTriage.app
 ```
+
+Un `.dmg` copié autrement — AirDrop, `curl`, ou la mise à jour intégrée
+ci-dessous — ne porte pas cet attribut et s'ouvre sans manipulation.
+
+## Mettre à jour
+
+Au lancement, l'application compare sa version à la dernière publiée sur
+GitHub. S'il en existe une plus récente, un bandeau discret le propose ;
+**Télécharger** récupère le `.dmg` dans Téléchargements et l'affiche dans le
+Finder — il ne reste qu'à le glisser dans Applications et relancer. Ni
+navigateur ni terminal : le fichier étant téléchargé par l'application
+elle-même, Gatekeeper l'accepte tel quel.
+
+La vérification part en arrière-plan, quelques secondes après l'ouverture.
+Sans réseau — c'est le cas d'usage : le tri du soir en voyage — elle s'éteint
+en silence : pas de bandeau, pas de message, pas d'attente.
 
 ## Structure
 

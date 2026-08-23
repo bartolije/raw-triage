@@ -13,6 +13,7 @@ mod conteneur;
 mod echantillons;
 mod extract;
 mod import;
+mod maj;
 mod metadata;
 mod session;
 
@@ -232,6 +233,21 @@ fn import_card(app: tauri::AppHandle, source: String, destination: String) {
     });
 }
 
+/// Cherche une version plus récente, sans jamais retenir l'interface.
+///
+/// Le résultat arrive par l'événement `maj:disponible` — ou n'arrive pas :
+/// hors connexion, la vérification s'éteint en silence.
+#[tauri::command]
+fn check_update(app: tauri::AppHandle) {
+    maj::verifier(app);
+}
+
+/// Télécharge le DMG d'une version dans le dossier Téléchargements.
+#[tauri::command]
+fn download_update(app: tauri::AppHandle, version: String) {
+    maj::telecharger(app, version);
+}
+
 /// Dossier indiqué au lancement, s'il y en a un.
 ///
 /// Permet d'ouvrir un tri sans passer par le sélecteur : glisser un dossier sur
@@ -362,7 +378,9 @@ pub fn run() {
             initial_folder,
             af_points,
             cards,
-            import_card
+            import_card,
+            check_update,
+            download_update
         ])
         .register_asynchronous_uri_scheme_protocol("raw", |ctx, request, responder| {
             let app = ctx.app_handle().clone();

@@ -893,6 +893,49 @@ function toggleHelp() {
   shortcuts.hidden = !shortcuts.hidden;
 }
 
+// --- Mise à jour --------------------------------------------------------------
+
+const update = el<HTMLElement>("update");
+const updateLabel = el<HTMLElement>("updateLabel");
+const updateGet = el<HTMLButtonElement>("updateGet");
+
+/** Version proposée par le bandeau, retenue pour le téléchargement. */
+let updateVersion = "";
+
+void listen<string>("maj:disponible", ({ payload }) => {
+  updateVersion = payload;
+  updateLabel.textContent = `Version ${payload} disponible`;
+  updateGet.textContent = "Télécharger";
+  updateGet.disabled = false;
+  update.hidden = false;
+});
+
+// Le DMG téléchargé est montré dans le Finder : le glisser dans Applications
+// suffit, sans navigateur ni terminal.
+void listen<string>("maj:telechargee", ({ payload }) => {
+  update.hidden = true;
+  void revealItemInDir(payload);
+});
+
+void listen("maj:erreur", () => {
+  updateLabel.textContent = "Téléchargement impossible";
+  updateGet.textContent = "Réessayer";
+  updateGet.disabled = false;
+});
+
+updateGet.addEventListener("click", () => {
+  updateGet.disabled = true;
+  updateGet.textContent = "Téléchargement…";
+  // Rendre le focus au tri : un bouton resté focalisé rejouerait le clic
+  // sur Espace, qui fait avancer les photos.
+  updateGet.blur();
+  void invoke("download_update", { version: updateVersion });
+});
+
+el<HTMLButtonElement>("updateDismiss").addEventListener("click", () => {
+  update.hidden = true;
+});
+
 // --- Clavier ----------------------------------------------------------------
 
 window.addEventListener("keydown", (event) => {
@@ -999,6 +1042,7 @@ window.addEventListener("keydown", (event) => {
     case "Escape":
       if (!summary.hidden) summary.hidden = true;
       else if (!shortcuts.hidden) shortcuts.hidden = true;
+      else if (!update.hidden) update.hidden = true;
       break;
   }
 });
@@ -1021,6 +1065,10 @@ void listCards();
 void invoke<string | null>("initial_folder").then((folder) => {
   if (folder) void openFolder(folder);
 });
+
+// La vérification de mise à jour part une fois l'interface posée, en
+// arrière-plan ; hors connexion elle s'éteint sans rien afficher.
+window.setTimeout(() => void invoke("check_update"), 2000);
 
 // Dépôt d'un dossier — ou d'un fichier, dont on prend le dossier parent.
 void getCurrentWebview().onDragDropEvent((event) => {

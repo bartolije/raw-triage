@@ -92,6 +92,16 @@
       <button id="sumClose" class="ghost">Fermer</button>
     </aside>
 
+    <!-- Nouvelle version publiée. Hors connexion, la vérification échoue en
+         silence et ce bandeau n'apparaît jamais. Le téléchargement est fait
+         par l'application elle-même : le DMG ne porte pas l'attribut de
+         quarantaine, Gatekeeper l'accepte donc sans manipulation. -->
+    <div id="update" class="update" hidden>
+      <span id="updateLabel"></span>
+      <button id="updateGet" class="primary">Télécharger</button>
+      <button id="updateDismiss" class="ghost" title="Plus tard">✕</button>
+    </div>
+
     <!-- Aide -->
     <aside id="shortcuts" class="shortcuts" hidden>
       <h2>Raccourcis</h2>

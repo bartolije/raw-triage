@@ -334,6 +334,24 @@ button:hover { background: rgba(255, 255, 255, 0.12); }
   backdrop-filter: blur(12px);
 }
 
+/* --- Mise à jour --- */
+.update {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 14px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  backdrop-filter: blur(12px);
+}
+.update[hidden] { display: none; }
+.update .primary { padding: 6px 14px; }
+
 /* --- Aide --- */
 .shortcuts {
   position: fixed;
