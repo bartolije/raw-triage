@@ -150,6 +150,59 @@ button:hover { background: rgba(255, 255, 255, 0.12); }
 /* La zone que le boîtier signale comme ayant accroché. */
 .afBox.locked { --tint: var(--keep); }
 
+/* --- Comparaison côte à côte --- */
+/* L'interstice laisse voir le fond : un filet suffit à séparer les volets. */
+.compare {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  gap: 2px;
+  background: var(--bg);
+}
+/* `display: flex` l'emporte sur la règle du navigateur pour `hidden`. */
+.compare[hidden] { display: none; }
+.pane { position: relative; flex: 1; min-width: 0; }
+.paneFull { opacity: 0; transition: opacity 90ms ease-out; }
+.paneFull.ready { opacity: 1; }
+.compare.grabbing .canvas { cursor: grabbing; }
+
+/* La vue simple s'efface pendant la comparaison ; ses réglages aussi, chaque
+   volet portant les siens. */
+.stage.comparing #canvas { display: none; }
+.stage.comparing .shot { display: none; }
+
+/* Le cartel d'un volet : nom, place dans la salve, vitesse et sensibilité —
+   ce qui départage deux images d'une même scène, le reste n'a pas changé. */
+.paneCap {
+  position: absolute;
+  bottom: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 24px);
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgba(10, 10, 12, 0.55);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.paneCap b { font-weight: 500; }
+.paneCap span { color: var(--dim); }
+.paneCap .paneTag {
+  padding: 1px 7px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--ink);
+  font-size: 11px;
+}
+.stage.bare .paneCap { display: none; }
+
 /* --- Barres --- */
 .bar {
   position: absolute;

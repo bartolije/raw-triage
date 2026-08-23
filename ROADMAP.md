@@ -204,11 +204,23 @@ retenues dans un sous-dossier, exactement comme les écartées.
 
 ## Tier 2 — si le temps le permet
 
-### 6. Comparer deux images côte à côte
+### 6. Comparer deux images côte à côte — FAIT
 
 Deux photos d'une même rafale, zoom et déplacement liés, centrés sur le
 collimateur. C'est la manière naturelle de trancher entre deux images presque
 identiques.
+
+Réalisé en tournoi : la référence à gauche, les prétendantes défilent à droite
+(`←` `→`), les verdicts jugent la droite, `⇥` la promeut référence, et `↵`
+tranche la salve en faveur de la référence. Chaque volet se recale sur **son
+propre** collimateur — le sujet dérive dans le cadre au fil d'une rafale, un
+cadrage commun le perdrait de vue. La superposition à curseur (avant/après) a
+été écartée : elle suppose des images alignées au pixel, ce que deux photos
+d'une rafale ne sont jamais.
+
+Réalisé sans identifiant stable, contrairement à ce que le point 0 anticipait :
+les volets désignent leurs photos par leur rang, comme le reste de l'interface,
+et la liste ne se réordonne ni ne se filtre jamais pendant le mode.
 
 ### 7. Bande de vignettes
 

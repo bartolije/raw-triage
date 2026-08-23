@@ -126,6 +126,21 @@ couvrirait la photo d'un quadrillage.
 Lecture faite sans dépendance externe, depuis les notes constructeur du fichier.
 Les valeurs concordent avec celles d'exiftool sur l'ensemble des photos d'essai.
 
+## Comparer deux images
+
+Dans une salve, les dernières candidates se ressemblent trop pour être jugées
+de mémoire. `C` ouvre la comparaison : la photo courante à gauche — la
+référence — et sa suivante à droite. `←` et `→` font défiler la photo de
+droite, les verdicts (`K`, `X`, `P`) la jugent, et `⇥` en fait la nouvelle
+référence quand elle l'emporte. `↵` conclut le tournoi : la référence est
+retenue, le reste de sa salve écarté.
+
+Le zoom et le déplacement sont liés, mais chaque volet se recale sur **son
+propre** collimateur : d'une image à l'autre, le sujet dérive dans le cadre,
+et c'est justement lui qu'on veut garder sous les yeux dans les deux volets.
+Chaque volet affiche sa vitesse et sa sensibilité — ce qui départage deux
+images d'une même scène, le reste n'ayant pas changé entre elles.
+
 ## Raccourcis
 
 | Touches | Effet |
@@ -142,6 +157,8 @@ Les valeurs concordent avec celles d'exiftool sur l'ensemble des photos d'essai.
 | `N` | Prochaine photo non jugée |
 | `]` `[` | Salve suivante · précédente |
 | `↵` | Retenir celle-ci, écarter le reste de la salve |
+| `C` | Comparer côte à côte avec la suivante |
+| `⇥` | En comparaison : la droite devient la référence |
 | `S` | Récapitulatif du tri |
 | molette / glisser | Zoom progressif / déplacement |
 | double-clic | Zoom 100 % sur le point visé |

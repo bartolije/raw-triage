@@ -35,6 +35,28 @@
         <div id="afLayer" class="layer afLayer"></div>
       </div>
 
+      <!-- Comparaison côte à côte : zoom et déplacement liés, chaque volet
+           recalé sur son propre collimateur — dans une rafale le sujet dérive
+           d'une image à l'autre, un cadrage commun le perdrait de vue -->
+      <div id="compare" class="compare" hidden>
+        <section id="paneA" class="pane">
+          <div class="canvas">
+            <img class="layer" alt="" draggable="false" />
+            <img class="layer paneFull" alt="" draggable="false" />
+            <div class="layer afLayer"></div>
+          </div>
+          <div class="paneCap"></div>
+        </section>
+        <section id="paneB" class="pane">
+          <div class="canvas">
+            <img class="layer" alt="" draggable="false" />
+            <img class="layer paneFull" alt="" draggable="false" />
+            <div class="layer afLayer"></div>
+          </div>
+          <div class="paneCap"></div>
+        </section>
+      </div>
+
       <header id="topbar" class="bar top">
         <span id="folder" class="folder"></span>
         <span id="name" class="name"></span>
@@ -114,6 +136,8 @@
         <dt><kbd>N</kbd></dt><dd>Prochaine photo non jugée</dd>
         <dt><kbd>]</kbd> <kbd>[</kbd></dt><dd>Salve suivante · précédente</dd>
         <dt><kbd>↵</kbd></dt><dd>Retenir celle-ci, écarter le reste de la salve</dd>
+        <dt><kbd>C</kbd></dt><dd>Comparer côte à côte avec la suivante</dd>
+        <dt><kbd>⇥</kbd></dt><dd>En comparaison : la droite devient la référence</dd>
         <dt><kbd>Z</kbd></dt><dd>Zoom 100 % sur le collimateur</dd>
         <dt><kbd>A</kbd></dt><dd>Afficher le collimateur autofocus</dd>
         <dt><kbd>I</kbd></dt><dd>Découvrir l'image seule, ou tout réafficher</dd>
@@ -130,6 +154,13 @@
         Le collimateur montre où le boîtier a fait la mise au point, pas si la
         photo est nette : à 600 mm, l'œil peut être sous le collimateur et
         l'image floue de bougé. Zoomez pour juger.
+      </p>
+      <p class="note">
+        En comparaison, la référence reste à gauche : <kbd>←</kbd> <kbd>→</kbd>
+        font défiler la photo de droite, les verdicts la jugent, <kbd>⇥</kbd>
+        en fait la nouvelle référence, et <kbd>↵</kbd> tranche la salve en
+        faveur de la référence. Le zoom recale chaque volet sur son propre
+        collimateur : le sujet reste sous les yeux dans les deux images.
       </p>
       <p class="note">
         Garder ne déplace rien. Écarter range le fichier — et ses fichiers

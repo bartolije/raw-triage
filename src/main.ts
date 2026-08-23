@@ -15,6 +15,9 @@ import { listen } from "@tauri-apps/api/event";
 
 type Verdict = "pending" | "keep" | "pick" | "reject";
 
+/** Libellés des verdicts rendus, pour le badge comme pour les cartels. */
+const VERDICT_LABELS = { keep: "gardée", pick: "retenue", reject: "écartée" } as const;
+
 /** Ce que le boîtier a consigné, déjà mis en forme par le backend.
  *
  *  Les valeurs traversent le pont prêtes à lire — « 1/500 », « f/6.3 » — plutôt
@@ -392,8 +395,7 @@ function paintVerdict() {
   }
   verdictBadge.hidden = false;
   verdictBadge.className = `verdict ${verdict}`;
-  verdictBadge.textContent =
-    verdict === "keep" ? "gardée" : verdict === "pick" ? "retenue" : "écartée";
+  verdictBadge.textContent = VERDICT_LABELS[verdict];
 }
 
 /** Situe la photo dans sa salve.
@@ -514,18 +516,27 @@ function toggleChrome() {
   notify(showChrome ? "Informations affichées" : "Image seule");
 }
 
-/** Place les cadres du collimateur sur l'image affichée. */
-function layoutAf() {
-  afLayer.replaceChildren();
-  if (!showAf || !natural.w || afPoints.length === 0) return;
+/** Dessine des cadres de collimateur dans une couche, pour un cadre donné.
+ *
+ *  Sert la vue simple comme chaque volet de la comparaison : mêmes crochets,
+ *  seuls changent la couche, les zones et les dimensions du cadre.
+ */
+function drawAfBoxes(
+  layer: HTMLElement,
+  points: AfPoint[],
+  size: { w: number; h: number },
+  frame: HTMLElement
+) {
+  layer.replaceChildren();
+  if (!showAf || !size.w || points.length === 0) return;
 
-  const fit = fitScale();
-  const shownW = natural.w * fit;
-  const shownH = natural.h * fit;
-  const midX = canvas.clientWidth / 2;
-  const midY = canvas.clientHeight / 2;
+  const fit = Math.min(frame.clientWidth / size.w, frame.clientHeight / size.h);
+  const shownW = size.w * fit;
+  const shownH = size.h * fit;
+  const midX = frame.clientWidth / 2;
+  const midY = frame.clientHeight / 2;
 
-  for (const point of afPoints) {
+  for (const point of points) {
     const width = point.width * shownW;
     const height = point.height * shownH;
     const box = document.createElement("div");
@@ -534,8 +545,13 @@ function layoutAf() {
     box.style.top = `${midY + (point.y - 0.5) * shownH - height / 2}px`;
     box.style.width = `${width}px`;
     box.style.height = `${height}px`;
-    afLayer.append(box);
+    layer.append(box);
   }
+}
+
+/** Place les cadres du collimateur sur l'image affichée. */
+function layoutAf() {
+  drawAfBoxes(afLayer, afPoints, natural, canvas);
 }
 
 /** Zone à privilégier : celle qui a accroché, sinon la première. */
@@ -671,6 +687,11 @@ function toggleAf() {
   showAf = !showAf;
   layoutAf();
   applyTransform();
+  if (comparing) {
+    layoutPaneAf(panes.ref);
+    layoutPaneAf(panes.chal);
+    applyCompareTransform();
+  }
   notify(showAf ? "Collimateur affiché" : "Collimateur masqué");
 }
 
@@ -737,6 +758,490 @@ canvas.addEventListener("dblclick", (event) => {
     y: event.clientY - rect.top - rect.height / 2,
   });
 });
+
+// --- Comparaison côte à côte --------------------------------------------------
+
+/** Un volet de la comparaison : sa photo, ses couches, son cadrage.
+ *
+ *  Le zoom est commun aux deux volets, mais le déplacement (`pan`) est propre à
+ *  chacun : un volet s'ancre sur son propre collimateur, parce que dans une
+ *  rafale le sujet dérive d'une image à l'autre et qu'un cadrage commun le
+ *  perdrait de vue. Le glisser, lui, déplace les deux volets du même pas. */
+interface Pane {
+  root: HTMLElement;
+  frame: HTMLElement;
+  screen: HTMLImageElement;
+  full: HTMLImageElement;
+  af: HTMLElement;
+  cap: HTMLElement;
+  index: number;
+  natural: { w: number; h: number };
+  naturalFrom: number;
+  pan: { x: number; y: number };
+  afPoints: AfPoint[];
+  generation: number;
+}
+
+function makePane(id: string): Pane {
+  const root = el<HTMLElement>(id);
+  const images = root.querySelectorAll("img");
+  return {
+    root,
+    frame: root.querySelector(".canvas") as HTMLElement,
+    screen: images[0] as HTMLImageElement,
+    full: images[1] as HTMLImageElement,
+    af: root.querySelector(".afLayer") as HTMLElement,
+    cap: root.querySelector(".paneCap") as HTMLElement,
+    index: -1,
+    natural: { w: 0, h: 0 },
+    naturalFrom: -1,
+    pan: { x: 0, y: 0 },
+    afPoints: [],
+    generation: 0,
+  };
+}
+
+const compareBox = el<HTMLElement>("compare");
+/** La référence à gauche, la photo qu'on juge contre elle à droite : on fait
+ *  défiler la droite, et ⇥ la promeut quand elle l'emporte. */
+const panes = { ref: makePane("paneA"), chal: makePane("paneB") };
+let comparing = false;
+/** Facteur commun, par-dessus l'ajustement propre à chaque volet. */
+let cmpZoom = 1;
+let cmpDragging: { x: number; y: number } | null = null;
+
+// L'aperçu léger d'un volet renseigne ses dimensions dès son arrivée, tant que
+// la pleine résolution ne l'a pas fait pour cette photo.
+for (const pane of [panes.ref, panes.chal]) {
+  pane.screen.addEventListener("load", () => {
+    if (pane.naturalFrom === pane.index || !pane.screen.naturalWidth) return;
+    pane.natural = { w: pane.screen.naturalWidth, h: pane.screen.naturalHeight };
+    pane.naturalFrom = pane.index;
+    layoutPaneAf(pane);
+    applyCompareTransform();
+  });
+}
+
+/** Échelle d'ajustement d'un volet : pixels CSS par pixel d'image. */
+function paneFit(pane: Pane) {
+  if (!pane.natural.w || !pane.natural.h) return 1;
+  return Math.min(
+    pane.frame.clientWidth / pane.natural.w,
+    pane.frame.clientHeight / pane.natural.h
+  );
+}
+
+/** Point d'ancrage du volet — son collimateur — en pixels ajustés depuis le
+ *  centre. Sans collimateur, le centre de l'image fait l'affaire. */
+function paneAnchor(pane: Pane) {
+  const target = pane.afPoints.find((p) => p.in_focus) ?? pane.afPoints[0];
+  if (!target || !pane.natural.w) return { x: 0, y: 0 };
+  const fit = paneFit(pane);
+  return {
+    x: (target.x - 0.5) * pane.natural.w * fit,
+    y: (target.y - 0.5) * pane.natural.h * fit,
+  };
+}
+
+function panePixelPerfect(pane: Pane) {
+  const fit = paneFit(pane);
+  return fit > 0 ? 1 / (fit * window.devicePixelRatio) : 1;
+}
+
+function layoutPaneAf(pane: Pane) {
+  drawAfBoxes(pane.af, pane.afPoints, pane.natural, pane.frame);
+}
+
+/** Affiche une photo dans un volet, aperçu léger d'abord. */
+function paneShow(pane: Pane, index: number) {
+  pane.index = index;
+  const mine = ++pane.generation;
+  paintPaneCap(pane);
+
+  pane.full.classList.remove("ready");
+  pane.screen.src = url("screen", index);
+
+  const full = new Image();
+  full.src = url("full", index);
+  full
+    .decode()
+    .then(() => {
+      if (mine !== pane.generation) return;
+      pane.full.src = full.src;
+      pane.full.classList.add("ready");
+      pane.natural = { w: full.naturalWidth, h: full.naturalHeight };
+      pane.naturalFrom = index;
+      layoutPaneAf(pane);
+      applyCompareTransform();
+    })
+    .catch(() => {});
+
+  pane.afPoints = [];
+  pane.af.replaceChildren();
+  void invoke<AfPoint[]>("af_points", { index }).then((points) => {
+    if (mine !== pane.generation) return;
+    pane.afPoints = points;
+    layoutPaneAf(pane);
+    // En zoom, recaler ce volet sur le sujet de sa photo, comme en vue simple.
+    if (cmpZoom > 1.01) {
+      const anchor = paneAnchor(pane);
+      pane.pan = { x: -cmpZoom * anchor.x, y: -cmpZoom * anchor.y };
+    }
+    applyCompareTransform();
+  });
+
+  preloadAround(index);
+}
+
+/** Cartel d'un volet : nom, place dans la salve, vitesse et sensibilité —
+ *  ce qui départage deux images d'une même scène — et le verdict déjà rendu. */
+function paintPaneCap(pane: Pane) {
+  const photo = photos[pane.index];
+  pane.cap.replaceChildren();
+  if (!photo) return;
+
+  if (pane === panes.ref) {
+    const tag = document.createElement("span");
+    tag.className = "paneTag";
+    tag.textContent = "référence";
+    pane.cap.append(tag);
+  }
+
+  const name = document.createElement("b");
+  name.textContent = photo.name;
+  pane.cap.append(name);
+
+  if (photo.burst.size > 1) {
+    const place = document.createElement("span");
+    place.textContent = `${photo.burst.rank}/${photo.burst.size}`;
+    pane.cap.append(place);
+  }
+
+  const reglages = [
+    photo.shot.vitesse,
+    photo.shot.sensibilite !== undefined ? `ISO ${photo.shot.sensibilite}` : undefined,
+  ].filter((v): v is string => v !== undefined);
+  if (reglages.length > 0) {
+    const line = document.createElement("span");
+    line.textContent = reglages.join(" · ");
+    pane.cap.append(line);
+  }
+
+  if (photo.verdict !== "pending") {
+    const chip = document.createElement("span");
+    chip.className = `verdict ${photo.verdict}`;
+    chip.textContent = VERDICT_LABELS[photo.verdict];
+    pane.cap.append(chip);
+  }
+}
+
+/** Applique cadrage et zoom aux deux volets, la référence retenue dans son cadre. */
+function applyCompareTransform() {
+  if (!comparing) return;
+  if (cmpZoom <= 1.01) {
+    panes.ref.pan = { x: 0, y: 0 };
+    panes.chal.pan = { x: 0, y: 0 };
+  }
+  clampComparePans();
+  for (const pane of [panes.ref, panes.chal]) {
+    const transform = `translate(${pane.pan.x}px, ${pane.pan.y}px) scale(${cmpZoom})`;
+    pane.screen.style.transform = transform;
+    pane.full.style.transform = transform;
+    pane.af.style.transform = transform;
+    pane.af.style.setProperty("--stroke", `${1.5 / cmpZoom}px`);
+    pane.frame.classList.toggle("pixelated", cmpZoom >= panePixelPerfect(pane) * 0.99);
+  }
+}
+
+/** Retient la référence dans son cadre ; le challenger suit du même pas, pour
+ *  que le recalage des sujets survive au déplacement. */
+function clampComparePans() {
+  const pane = panes.ref;
+  if (!pane.natural.w) return;
+  const fit = paneFit(pane);
+  const slackX = Math.max(0, (pane.natural.w * fit * cmpZoom - pane.frame.clientWidth) / 2);
+  const slackY = Math.max(0, (pane.natural.h * fit * cmpZoom - pane.frame.clientHeight) / 2);
+  const cx = Math.max(-slackX, Math.min(slackX, pane.pan.x)) - pane.pan.x;
+  const cy = Math.max(-slackY, Math.min(slackY, pane.pan.y)) - pane.pan.y;
+  pane.pan.x += cx;
+  pane.pan.y += cy;
+  panes.chal.pan.x += cx;
+  panes.chal.pan.y += cy;
+}
+
+/** Ouvre la comparaison : la photo courante à gauche, la suivante à droite. */
+function enterCompare() {
+  if (photos.length < 2) return notify("Rien à comparer");
+  comparing = true;
+  cmpZoom = zoom; // reprendre le grossissement de la vue simple
+  const challenger = current + 1 < photos.length ? current + 1 : current - 1;
+  for (const pane of [panes.ref, panes.chal]) pane.pan = { x: 0, y: 0 };
+  stage.classList.add("comparing");
+  compareBox.hidden = false;
+  qualityLabel.hidden = true;
+  paneShow(panes.ref, current);
+  paneShow(panes.chal, challenger);
+  notify("Comparaison — ← → : photo de droite · ⇥ : en faire la référence");
+}
+
+/** Referme la comparaison et rend la vue simple à la référence. */
+function exitCompare() {
+  comparing = false;
+  stage.classList.remove("comparing");
+  compareBox.hidden = true;
+  compareBox.classList.remove("grabbing");
+  cmpDragging = null;
+
+  // Ressortir au même grossissement apparent : le pourcentage se transpose,
+  // le facteur brut dépend de la largeur du cadre et ne veut rien dire seul.
+  zoom = cmpZoom <= 1.01 ? 1 : Math.max(1, (cmpZoom / panePixelPerfect(panes.ref)) * pixelPerfectZoom());
+  pan = { x: 0, y: 0 };
+
+  for (const pane of [panes.ref, panes.chal]) {
+    ++pane.generation; // périmer les chargements en cours
+    pane.screen.removeAttribute("src");
+    pane.full.removeAttribute("src");
+    pane.full.classList.remove("ready");
+    pane.af.replaceChildren();
+    pane.index = -1;
+    pane.natural = { w: 0, h: 0 };
+    pane.naturalFrom = -1;
+    pane.afPoints = [];
+  }
+  show(current);
+}
+
+/** La photo de droite devient la référence : le tournoi continue contre elle. */
+function swapCompare() {
+  const refIdx = panes.chal.index;
+  const chalIdx = panes.ref.index;
+  [panes.ref.pan, panes.chal.pan] = [panes.chal.pan, panes.ref.pan];
+  current = refIdx;
+  paneShow(panes.ref, refIdx);
+  paneShow(panes.chal, chalIdx);
+  syncTopbar();
+}
+
+/** Fait défiler la photo de droite, en enjambant la référence. */
+function moveChal(direction: 1 | -1) {
+  let next = panes.chal.index + direction;
+  if (next === panes.ref.index) next += direction;
+  if (next < 0 || next >= photos.length) {
+    return notify(direction > 0 ? "Dernière photo" : "Première photo");
+  }
+  paneShow(panes.chal, next);
+}
+
+/** Verdict sur la photo de droite, qui laisse alors sa place à la suivante.
+ *
+ *  La référence ne se juge pas ici : elle est le champion en titre, et ⏎
+ *  tranche la salve en sa faveur. Pour la juger seule, on la retrouve en
+ *  sortant du mode. */
+async function decideChal(verdict: Exclude<Verdict, "pending">) {
+  const index = panes.chal.index;
+  const photo = photos[index];
+  if (!photo) return;
+  const ancien = photo.verdict;
+
+  flash.className = "flash";
+  void flash.offsetWidth;
+  flash.classList.add(verdict);
+
+  photo.verdict = verdict;
+  paintPaneCap(panes.chal);
+
+  try {
+    const progress = await invoke<Progress>("decide", { index, verdict });
+    applyProgress(progress);
+  } catch (error) {
+    photo.verdict = ancien;
+    paintPaneCap(panes.chal);
+    notify(String(error));
+    return;
+  }
+
+  // Le duel suivant : la première photo après celle qu'on vient de juger, en
+  // enjambant la référence. Au bout de la liste, le verdict reste affiché.
+  let next = index + 1;
+  if (next === panes.ref.index) next += 1;
+  if (next < photos.length) paneShow(panes.chal, next);
+}
+
+/** Bascule ajusté ↔ vrais pixels, chaque volet recalé sur son collimateur. */
+function cmpToggleZoom() {
+  if (cmpZoom > 1.01) return cmpFit();
+  cmpZoom = Math.max(1, panePixelPerfect(panes.ref));
+  for (const pane of [panes.ref, panes.chal]) {
+    const anchor = paneAnchor(pane);
+    pane.pan = { x: -cmpZoom * anchor.x, y: -cmpZoom * anchor.y };
+  }
+  applyCompareTransform();
+}
+
+function cmpFit() {
+  cmpZoom = 1;
+  panes.ref.pan = { x: 0, y: 0 };
+  panes.chal.pan = { x: 0, y: 0 };
+  applyCompareTransform();
+}
+
+/** Rafraîchit la barre du haut sur la photo courante, sans toucher à l'image. */
+function syncTopbar() {
+  const photo = photos[current];
+  if (!photo) return;
+  nameLabel.textContent = photo.name;
+  positionLabel.textContent = `${current + 1} / ${photos.length}`;
+  paintVerdict();
+  paintBurst();
+  paintShot();
+}
+
+// Molette : zoom commun, le point sous le curseur du volet survolé reste fixe —
+// la même correction s'applique à l'autre volet, ce qui préserve leur recalage.
+compareBox.addEventListener(
+  "wheel",
+  (event) => {
+    event.preventDefault();
+    const hovered =
+      (event.target as HTMLElement).closest(".pane") === panes.chal.root ? panes.chal : panes.ref;
+    const rect = hovered.frame.getBoundingClientRect();
+    const focus = {
+      x: event.clientX - rect.left - rect.width / 2,
+      y: event.clientY - rect.top - rect.height / 2,
+    };
+    const target = Math.max(
+      1,
+      Math.min(cmpZoom * Math.exp(-event.deltaY * 0.0022), panePixelPerfect(panes.ref) * 4)
+    );
+    for (const pane of [panes.ref, panes.chal]) {
+      pane.pan.x = focus.x - (target / cmpZoom) * (focus.x - pane.pan.x);
+      pane.pan.y = focus.y - (target / cmpZoom) * (focus.y - pane.pan.y);
+    }
+    cmpZoom = target;
+    applyCompareTransform();
+  },
+  { passive: false }
+);
+
+compareBox.addEventListener("pointerdown", (event) => {
+  if (cmpZoom <= 1.01) return;
+  cmpDragging = { x: event.clientX, y: event.clientY };
+  compareBox.classList.add("grabbing");
+  compareBox.setPointerCapture(event.pointerId);
+});
+
+compareBox.addEventListener("pointermove", (event) => {
+  if (!cmpDragging) return;
+  const dx = event.clientX - cmpDragging.x;
+  const dy = event.clientY - cmpDragging.y;
+  cmpDragging = { x: event.clientX, y: event.clientY };
+  for (const pane of [panes.ref, panes.chal]) {
+    pane.pan.x += dx;
+    pane.pan.y += dy;
+  }
+  applyCompareTransform();
+});
+
+const endCmpDrag = () => {
+  cmpDragging = null;
+  compareBox.classList.remove("grabbing");
+};
+compareBox.addEventListener("pointerup", endCmpDrag);
+compareBox.addEventListener("pointercancel", endCmpDrag);
+
+compareBox.addEventListener("dblclick", () => cmpToggleZoom());
+
+/** Clavier du mode comparaison : les verdicts visent la photo de droite. */
+function compareKey(event: KeyboardEvent, meta: boolean) {
+  if (meta && event.key.toLowerCase() === "z") {
+    event.preventDefault();
+    exitCompare();
+    void undoLast();
+    return;
+  }
+  if (meta) return;
+
+  switch (event.key) {
+    case "c":
+    case "C":
+      exitCompare();
+      break;
+    case "Escape":
+      // Refermer d'abord ce qui est posé par-dessus, comme en vue simple.
+      if (!summary.hidden) summary.hidden = true;
+      else if (!shortcuts.hidden) shortcuts.hidden = true;
+      else exitCompare();
+      break;
+    case "ArrowRight":
+    case " ":
+    case "l":
+      event.preventDefault();
+      moveChal(1);
+      break;
+    case "ArrowLeft":
+    case "h":
+      event.preventDefault();
+      moveChal(-1);
+      break;
+    case "Tab":
+      event.preventDefault();
+      swapCompare();
+      break;
+    case "k":
+    case "K":
+    case "ArrowUp":
+      event.preventDefault();
+      void decideChal("keep");
+      break;
+    case "x":
+    case "X":
+    case "ArrowDown":
+    case "Delete":
+    case "Backspace":
+      event.preventDefault();
+      void decideChal("reject");
+      break;
+    case "p":
+    case "P":
+      event.preventDefault();
+      void decideChal("pick");
+      break;
+    case "Enter":
+      // Fin du tournoi : la référence l'emporte sur toute sa salve.
+      event.preventDefault();
+      exitCompare();
+      void keepOnly();
+      break;
+    case "z":
+    case "Z":
+      event.preventDefault();
+      cmpToggleZoom();
+      break;
+    case "0":
+      cmpFit();
+      break;
+    case "a":
+    case "A":
+      toggleAf();
+      break;
+    case "i":
+    case "I":
+      toggleChrome();
+      break;
+    case "u":
+    case "U":
+      exitCompare();
+      void undoLast();
+      break;
+    case "f":
+    case "F":
+      void toggleFullscreen();
+      break;
+    case "?":
+      toggleHelp();
+      break;
+  }
+}
 
 // --- Verdicts ---------------------------------------------------------------
 
@@ -942,6 +1447,9 @@ window.addEventListener("keydown", (event) => {
   // Laisser passer les raccourcis système, sauf ceux qu'on revendique.
   const meta = event.metaKey || event.ctrlKey;
 
+  // En comparaison, le clavier change de sens : les verdicts visent la droite.
+  if (comparing) return compareKey(event, meta);
+
   if (meta && event.key.toLowerCase() === "o") {
     event.preventDefault();
     void chooseFolder();
@@ -1013,6 +1521,11 @@ window.addEventListener("keydown", (event) => {
       event.preventDefault();
       void keepOnly();
       break;
+    case "c":
+    case "C":
+      event.preventDefault();
+      enterCompare();
+      break;
     case "s":
     case "S":
       // Rappelable à tout moment, pas seulement en fin de dossier.
@@ -1050,6 +1563,11 @@ window.addEventListener("keydown", (event) => {
 window.addEventListener("resize", () => {
   layoutAf();
   applyTransform();
+  if (comparing) {
+    layoutPaneAf(panes.ref);
+    layoutPaneAf(panes.chal);
+    applyCompareTransform();
+  }
 });
 
 el<HTMLButtonElement>("choose").addEventListener("click", () => void chooseFolder());
