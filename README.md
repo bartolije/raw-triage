@@ -126,6 +126,17 @@ couvrirait la photo d'un quadrillage.
 Lecture faite sans dépendance externe, depuis les notes constructeur du fichier.
 Les valeurs concordent avec celles d'exiftool sur l'ensemble des photos d'essai.
 
+## Les hautes lumières brûlées
+
+`B` fait clignoter en rouge les blancs sans matière — les trois canaux saturés
+ensemble. Les contre-jours pardonnent peu, et une zone brûlée ne se récupère
+pas au développement : mieux vaut le voir au tri qu'au retour.
+
+L'analyse se fait sur l'aperçu écran, largement suffisant pour cerner des
+plages, et le réglage persiste d'une photo à l'autre. Le signal porte sur le
+JPEG embarqué : le RAW garde souvent un peu plus de marge que lui, le
+clignotement est donc légèrement pessimiste — le bon sens pour trier.
+
 ## Comparer deux images
 
 Dans une salve, les dernières candidates se ressemblent trop pour être jugées
@@ -153,6 +164,7 @@ images d'une même scène, le reste n'ayant pas changé entre elles.
 | `Z` | Zoom 100 % sur le collimateur — un pixel d'image par pixel d'écran |
 | `0` | Ajuster à l'écran |
 | `A` | Afficher ou masquer le collimateur |
+| `B` | Signaler les hautes lumières brûlées |
 | `I` | Découvrir l'image seule, ou tout réafficher |
 | `N` | Prochaine photo non jugée |
 | `]` `[` | Salve suivante · précédente |

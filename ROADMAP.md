@@ -23,11 +23,12 @@ R6 Mark II. Les autres sont des intentions, pas des certitudes.
   vue — ce que le réglage ci-dessus rend maintenant exact. Rien à faire sur le
   terrain, la même information au retour.
 
-> **État au 21 août 2026** : tout le premier rang est en place — socle,
-> classement chronologique, réglages affichés, salves, sélection — auxquels
-> s'ajoute l'importation d'une carte, montée du troisième rang parce qu'elle
-> répondait à une vraie question : fallait-il trier depuis la carte ? Non, et
-> l'importation rend la copie préalable indolore.
+> **État au 23 août 2026** : tout le premier rang est en place — socle,
+> classement chronologique, réglages affichés, salves, sélection — plus
+> l'importation d'une carte, la proposition de mise à jour, et deux points du
+> second rang : la comparaison côte à côte et le signalement des hautes
+> lumières brûlées. Restent au second rang la bande de vignettes et la
+> restauration globale.
 >
 > L'application a été éprouvée sur deux mille photos, où le recensement prend
 > moins d'une centaine de millisecondes.
@@ -237,10 +238,16 @@ un JPEG ordinaire, correctement trouvé.
 simple ajustement d'en-tête : l'aperçu y est un flux HEVC nu, qu'il faudrait
 envelopper dans un conteneur valide.
 
-### 9. Signaler les hautes lumières brûlées
+### 9. Signaler les hautes lumières brûlées — FAIT
 
 Un clignotement sur les zones sans matière. Les contre-jours de savane pardonnent
 peu, et une zone brûlée ne se récupère pas au développement.
+
+Fait sur l'aperçu écran — deux mégapixels cernent des plages, pas des pixels —
+avec un seuil à 250 sur les trois canaux à la fois. La lecture des pixels
+depuis un canvas exigeait d'ouvrir le protocole `raw://` au CORS, ce que le
+backend fait désormais sur toutes ses réponses. Le signal porte sur le JPEG
+embarqué, légèrement pessimiste par rapport au RAW : le bon sens pour trier.
 
 ### 10. Rétablir la restauration globale
 

@@ -150,6 +150,17 @@ button:hover { background: rgba(255, 255, 255, 0.12); }
 /* La zone que le boîtier signale comme ayant accroché. */
 .afBox.locked { --tint: var(--keep); }
 
+/* Les hautes lumières brûlées clignotent : un aplat fixe se confondrait avec
+   la photo, et c'est l'alternance qui attire l'œil sur un blanc sans matière. */
+.blownLayer {
+  pointer-events: none;
+  animation: blink 1.1s steps(1, end) infinite;
+}
+@keyframes blink {
+  0%, 100% { opacity: 0.85; }
+  50% { opacity: 0; }
+}
+
 /* --- Comparaison côte à côte --- */
 /* L'interstice laisse voir le fond : un filet suffit à séparer les volets. */
 .compare {

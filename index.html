@@ -31,6 +31,8 @@
         <!-- Deux couches : l'aperçu léger, puis la pleine résolution par-dessus -->
         <img id="screen" class="layer" alt="" draggable="false" />
         <img id="full" class="layer" alt="" draggable="false" />
+        <!-- Hautes lumières brûlées : un clignotement sur les zones sans matière -->
+        <canvas id="blownLayer" class="layer blownLayer" hidden></canvas>
         <!-- Zones autofocus : même cadre et même transformation que l'image -->
         <div id="afLayer" class="layer afLayer"></div>
       </div>
@@ -140,6 +142,7 @@
         <dt><kbd>⇥</kbd></dt><dd>En comparaison : la droite devient la référence</dd>
         <dt><kbd>Z</kbd></dt><dd>Zoom 100 % sur le collimateur</dd>
         <dt><kbd>A</kbd></dt><dd>Afficher le collimateur autofocus</dd>
+        <dt><kbd>B</kbd></dt><dd>Signaler les hautes lumières brûlées</dd>
         <dt><kbd>I</kbd></dt><dd>Découvrir l'image seule, ou tout réafficher</dd>
         <dt><kbd>0</kbd></dt><dd>Ajuster à l'écran</dd>
         <dt>molette</dt><dd>Zoom progressif · glisser pour déplacer</dd>

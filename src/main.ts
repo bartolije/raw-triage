@@ -136,6 +136,7 @@ const flash = el<HTMLElement>("flash");
 const toast = el<HTMLElement>("toast");
 const shortcuts = el<HTMLElement>("shortcuts");
 const afLayer = el<HTMLElement>("afLayer");
+const blownLayer = el<HTMLCanvasElement>("blownLayer");
 const folderLabel = el<HTMLElement>("folder");
 const verdictBadge = el<HTMLElement>("verdictBadge");
 const summary = el<HTMLElement>("summary");
@@ -368,6 +369,12 @@ function show(index: number) {
       if (mine === generation) qualityLabel.textContent = "aperçu seul";
     });
 
+  // Le calque des zones brûlées est propre à chaque photo : l'effacer tout de
+  // suite — un masque hérité mentirait — et le refaire si le signal est actif.
+  blownFrom = -1;
+  blownLayer.getContext("2d")?.clearRect(0, 0, blownLayer.width, blownLayer.height);
+  if (showBlown) void computeBlown();
+
   // Le collimateur arrive séparément : il ne doit pas retarder l'affichage.
   afPoints = [];
   afLayer.replaceChildren();
@@ -578,6 +585,89 @@ function centerOnAf() {
   applyTransform();
 }
 
+// --- Hautes lumières brûlées --------------------------------------------------
+
+/** En deçà, il reste de la matière : les trois canaux doivent saturer ensemble
+ *  pour qu'un blanc soit dit brûlé. */
+const BLOWN_MIN = 250;
+
+let showBlown = false;
+/** Photo dont le calque affiché a été calculé, pour ne pas refaire le travail. */
+let blownFrom = -1;
+
+/** Signale les blancs sans matière, d'un clignotement rouge sur l'image.
+ *
+ *  Les contre-jours pardonnent peu, et une zone brûlée ne se récupère pas au
+ *  développement : mieux vaut le savoir au tri qu'au retour.
+ */
+function toggleBlown() {
+  showBlown = !showBlown;
+  blownLayer.hidden = !showBlown;
+  notify(showBlown ? "Hautes lumières brûlées signalées" : "Hautes lumières masquées");
+  if (showBlown && blownFrom !== current) void computeBlown();
+}
+
+/** Repère les zones brûlées de la photo courante et peint le calque.
+ *
+ *  L'analyse se fait sur l'aperçu écran : les zones brûlées sont des plages,
+ *  pas des pixels, et deux mégapixels suffisent à les cerner. L'image est
+ *  rechargée en mode CORS — la condition pour relire ses pixels depuis un
+ *  canvas — et le backend la ressert depuis son cache.
+ */
+async function computeBlown() {
+  const mine = generation;
+  const source = new Image();
+  source.crossOrigin = "anonymous";
+  source.src = url("screen", current);
+  try {
+    await source.decode();
+  } catch {
+    return;
+  }
+  if (mine !== generation || !showBlown) return;
+
+  const w = source.naturalWidth;
+  const h = source.naturalHeight;
+  if (!w || !h) return;
+
+  const scratch = document.createElement("canvas");
+  scratch.width = w;
+  scratch.height = h;
+  const ctx = scratch.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return;
+  ctx.drawImage(source, 0, 0);
+
+  let pixels: ImageData;
+  try {
+    pixels = ctx.getImageData(0, 0, w, h);
+  } catch {
+    // Canvas « souillé » : la lecture des pixels est refusée. Ne pas insister.
+    showBlown = false;
+    blownLayer.hidden = true;
+    notify("Hautes lumières indisponibles sur cette image");
+    return;
+  }
+
+  // Le rouge des écartées : un signal, pas une décoration.
+  const mask = new ImageData(w, h);
+  const src = pixels.data;
+  const out = mask.data;
+  for (let i = 0; i < src.length; i += 4) {
+    if (src[i] >= BLOWN_MIN && src[i + 1] >= BLOWN_MIN && src[i + 2] >= BLOWN_MIN) {
+      out[i] = 224;
+      out[i + 1] = 85;
+      out[i + 2] = 97;
+      out[i + 3] = 255;
+    }
+  }
+  if (mine !== generation || !showBlown) return;
+
+  blownLayer.width = w;
+  blownLayer.height = h;
+  blownLayer.getContext("2d")?.putImageData(mask, 0, 0);
+  blownFrom = current;
+}
+
 /**
  * Prépare les photos voisines. L'aperçu léger est préchargé largement, la
  * pleine résolution sur un voisinage étroit : une image de 24 Mpx décodée
@@ -640,6 +730,7 @@ function applyTransform() {
   const transform = `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`;
   screenLayer.style.transform = transform;
   fullLayer.style.transform = transform;
+  blownLayer.style.transform = transform;
   afLayer.style.transform = transform;
   // Compenser l'échelle pour que les traits gardent leur épaisseur apparente.
   afLayer.style.setProperty("--stroke", `${1.5 / zoom}px`);
@@ -1499,6 +1590,10 @@ window.addEventListener("keydown", (event) => {
     case "a":
     case "A":
       toggleAf();
+      break;
+    case "b":
+    case "B":
+      toggleBlown();
       break;
     case "p":
     case "P":

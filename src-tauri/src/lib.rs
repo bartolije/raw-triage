@@ -297,6 +297,7 @@ fn error(status: StatusCode, message: &str) -> Response<Vec<u8>> {
     Response::builder()
         .status(status)
         .header("Content-Type", "text/plain; charset=utf-8")
+        .header("Access-Control-Allow-Origin", "*")
         .body(message.as_bytes().to_vec())
         .unwrap()
 }
@@ -356,6 +357,10 @@ fn serve(app: &tauri::AppHandle, uri_path: &str) -> Response<Vec<u8>> {
         // L'interface réaffiche souvent les mêmes images en naviguant d'avant
         // en arrière : laisser le WebView les garder évite de relire le disque.
         .header("Cache-Control", "private, max-age=600")
+        // Autorise la relecture des pixels depuis un canvas — la détection des
+        // hautes lumières brûlées en dépend : sans cet en-tête, une image
+        // chargée en mode CORS « souille » le canvas et getImageData refuse.
+        .header("Access-Control-Allow-Origin", "*")
         .header("X-Preview-Width", chosen.width.to_string())
         .header("X-Preview-Height", chosen.height.to_string())
         .body(bytes)
