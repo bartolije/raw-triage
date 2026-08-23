@@ -270,8 +270,9 @@ src-tauri/src/
 
 ## Suite
 
-Les évolutions envisagées sont dans [ROADMAP.md](ROADMAP.md) : export JPEG
-prêt à publier, groupement par rafale, données de prise de vue à l'écran.
+Les évolutions envisagées sont dans [ROADMAP.md](ROADMAP.md) : comparaison de
+deux images côte à côte, signalement des hautes lumières brûlées, note de
+netteté automatique sur la zone du collimateur.
 
 ## Licence
 
